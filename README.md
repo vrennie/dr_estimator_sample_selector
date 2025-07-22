@@ -10,6 +10,14 @@ The **DR-Estimated Profiles Selector** is a Streamlit web application designed t
 
 This tool enables researchers and clinicians to quickly identify and retrieve drug-resistance profiles across large datasets.
 
+## 📊 Included datasets
+
+- **SMARTT trail SoC + WGS arms**
+- **Armenia**
+- **DeepMTB**
+- **Seq & Treat**
+- **Cryptic MDR subset**
+
 ---
 
 ## 🚀 Usage
