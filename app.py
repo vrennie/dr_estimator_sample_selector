@@ -1,18 +1,37 @@
-# app.py
-
 import os
 import zipfile
 import streamlit as st
 import pandas as pd
+import requests
+import io
 
 st.title("DR-Estimated Profiles Selector")
 
-# ─── OPTIONAL UNZIP FOR LOCAL REBUILD ───────────────────────────────────
 ZIP_FILE = "dr_estimated_summaries.zip"
 SRC_DIR = "dr_estimated_summaries"
-if os.path.exists(ZIP_FILE) and not os.path.isdir(SRC_DIR):
-    with zipfile.ZipFile(ZIP_FILE, "r") as z:
-        z.extractall(SRC_DIR)
+
+# Ensure the Excel folder exists by:
+# 1) unzipping a local ZIP, or
+# 2) downloading it from the private Release using GITHUB_TOKEN
+if not os.path.isdir(SRC_DIR):
+    if os.path.exists(ZIP_FILE):
+        with zipfile.ZipFile(ZIP_FILE, "r") as z:
+            z.extractall(SRC_DIR)
+    else:
+        token = os.getenv("GITHUB_TOKEN")
+        if not token:
+            st.error(
+                "Folder 'dr_estimated_summaries' not present, "
+                "ZIP not found, and no GITHUB_TOKEN available to download!"
+            )
+            st.stop()
+        url = "https://github.com/<org>/<repo>/releases/download/v1.0/dr_estimated_summaries.zip"
+        r = requests.get(url, headers={"Authorization": f"token {token}"})
+        if r.status_code != 200:
+            st.error(f"Failed to download data ZIP (status {r.status_code})")
+            st.stop()
+        with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+            z.extractall(SRC_DIR)
 
 # ─── PARQUET LOADER ─────────────────────────────────────────────────────
 PARQUET_VARIANT = "data/variant.parquet"
