@@ -2,9 +2,11 @@
 
 name: Update Parquet Data
 
+# Manually triggerable from the Actions tab
 on:
   workflow_dispatch:
 
+# Grant write access so the workflow can push updated files back
 permissions:
   contents: write
 
@@ -13,64 +15,72 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      REPO: vrennie/dr_estimator_sample_selector   # your org/repo
-      TAG: v1.0                                    # your release tag
+      REPO: vrennie/dr_estimator_sample_selector
       ASSET_NAME: dr_estimated_summaries.zip
 
     steps:
+      # 1) Checkout full history so we can rebase & push
       - name: Checkout repository
         uses: actions/checkout@v3
         with:
           persist-credentials: true
           fetch-depth: 0
 
+      # 2) Install jq for JSON parsing
       - name: Install jq
         run: sudo apt-get update -qq && sudo apt-get install -y jq
 
-      - name: Download Excel ZIP from private Release
+      # 3) Download the ZIP from the latest GitHub Release via API + curl
+      - name: Download Excel ZIP from latest Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # 1) Get the release metadata and extract the asset ID
-          asset_id=$(curl -s -H "Authorization: token $GITHUB_TOKEN" \
-            https://api.github.com/repos/$REPO/releases/tags/$TAG \
-            | jq -r '.assets[] | select(.name=="'$ASSET_NAME'") | .id')
+          echo "Fetching latest release for $REPO"
+          asset_id=$(curl -s \
+            -H "Authorization: token $GITHUB_TOKEN" \
+            https://api.github.com/repos/$REPO/releases/latest \
+            | jq -r '.assets[] | select(.name=="'"$ASSET_NAME"'") | .id')
           echo "Found asset ID: $asset_id"
-
-          # 2) Download the asset (must use Accept: application/octet-stream)
-          curl -L -H "Authorization: token $GITHUB_TOKEN" \
+          curl -L \
+            -H "Authorization: token $GITHUB_TOKEN" \
             -H "Accept: application/octet-stream" \
             https://api.github.com/repos/$REPO/releases/assets/$asset_id \
             -o $ASSET_NAME
 
+      # 4) Unzip the bundle into dr_estimated_summaries/
       - name: Unzip Excel bundle
         run: unzip -o dr_estimated_summaries.zip -d dr_estimated_summaries
 
+      # 5) Set up Python
       - name: Set up Python 3.10
         uses: actions/setup-python@v4
         with:
           python-version: "3.10"
 
+      # 6) Install dependencies
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install pandas pyarrow openpyxl xlrd requests
 
+      # 7) Build the Parquet data
       - name: Generate Parquet data
         run: python build_data.py
 
+      # 8) Commit & push any updated Parquet files
       - name: Commit & push Parquet updates
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-
+          # Rebase onto latest main to avoid fast-forward errors
           git pull --rebase --autostash origin main
+          # Stage updated artifacts
           git add data/variant.parquet data/summary.parquet
-
+          # If no changes, exit
           if git diff --staged --quiet; then
             echo "✅ No changes to commit"
             exit 0
           fi
-
+          # Otherwise commit and push
           git commit -m "ci: auto-update Parquet data"
           git push origin HEAD:main
