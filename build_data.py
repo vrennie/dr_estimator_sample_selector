@@ -1,11 +1,10 @@
-# build_data.py
-
 #!/usr/bin/env python3
 import pandas as pd
 import re
 import glob
 import os
 import zipfile
+import requests
 
 # ─── CONFIG ────────────────────────────────────────────────────────────
 ZIP_FILE = "dr_estimated_summaries.zip"
@@ -13,14 +12,27 @@ SRC_DIR = "dr_estimated_summaries"
 OUT_DIR = "data"
 os.makedirs(OUT_DIR, exist_ok=True)
 
-# Ensure the folder of Excels exists by unpacking the ZIP if needed
+# Try to get the Excels folder:
 if not os.path.isdir(SRC_DIR):
     if os.path.exists(ZIP_FILE):
         print(f"Extracting {ZIP_FILE} → {SRC_DIR}/")
         with zipfile.ZipFile(ZIP_FILE, "r") as z:
             z.extractall(SRC_DIR)
     else:
-        raise FileNotFoundError(f"Neither '{SRC_DIR}' nor '{ZIP_FILE}' found!")
+        # fallback to GitHub Release download
+        token = os.getenv("GITHUB_TOKEN")
+        if not token:
+            raise FileNotFoundError(
+                f"Neither '{SRC_DIR}' nor '{ZIP_FILE}' found, and no GITHUB_TOKEN in env!"
+            )
+        url = "https://github.com/<org>/<repo>/releases/download/v1.0/dr_estimated_summaries.zip"
+        print(f"Downloading Release asset from {url}")
+        r = requests.get(url, headers={"Authorization": f"token {token}"})
+        r.raise_for_status()
+        with open(ZIP_FILE, "wb") as f:
+            f.write(r.content)
+        with zipfile.ZipFile(ZIP_FILE, "r") as z:
+            z.extractall(SRC_DIR)
 
 # Only these files:
 FILE_GLOB = os.path.join(SRC_DIR, "DREst_*.xls*")
