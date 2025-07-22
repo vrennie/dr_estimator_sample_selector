@@ -25,7 +25,7 @@ if not os.path.isdir(SRC_DIR):
                 "ZIP not found, and no GITHUB_TOKEN available to download!"
             )
             st.stop()
-        url = "https://github.com/<org>/<repo>/releases/download/v1.0/dr_estimated_summaries.zip"
+        url = "https://github.com//vrennie/dr_estimator_sample_selector/releases/download/v1.0/dr_estimated_summaries.zip"
         r = requests.get(url, headers={"Authorization": f"token {token}"})
         if r.status_code != 200:
             st.error(f"Failed to download data ZIP (status {r.status_code})")
