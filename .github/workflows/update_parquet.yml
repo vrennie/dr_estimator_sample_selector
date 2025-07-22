@@ -1,19 +1,25 @@
+# .github/workflows/update_parquet.yml
+
 name: Update Parquet Data
+
+# Allow manual triggering from the Actions tab
 on:
   workflow_dispatch:
 
+# Grant write access so the workflow can push back to the repo
 permissions:
   contents: write
 
 jobs:
   build-and-commit:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repo
         uses: actions/checkout@v3
         with:
-          persist-credentials: true
-          fetch-depth: 0
+          persist-credentials: true  # so GITHUB_TOKEN can push
+          fetch-depth: 0            # fetch full history for rebasing
 
       - name: Set up Python
         uses: actions/setup-python@v4
@@ -29,14 +35,27 @@ jobs:
         run: |
           python build_data.py
 
-      - name: Commit updated Parquet files
+      - name: Commit & push updated Parquet files
         run: |
+          # Configure commit identity
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # Stage changes
           git add data/variant.parquet data/summary.parquet
-          if ! git diff --cached --quiet; then
-            git commit -m "ci: auto-update Parquet data"
-            git push
-          else
-            echo "No changes to commit"
+
+          # If no changes, exit
+          if git diff --staged --quiet; then
+            echo "✅ No changes to commit"
+            exit 0
           fi
+
+          # Commit updated files
+          git commit -m "ci: auto-update Parquet data"
+
+          # Rebase on top of remote main to avoid fast-forward errors
+          git fetch origin main
+          git rebase origin/main
+
+          # Push rebased commit
+          git push origin HEAD:main
