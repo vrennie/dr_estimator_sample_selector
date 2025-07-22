@@ -1,8 +1,12 @@
+# .github/workflows/update_parquet.yml
+
 name: Update Parquet Data
 
+# Manually triggerable from the Actions tab
 on:
   workflow_dispatch:
 
+# Grant write access so the workflow can push updated files back
 permissions:
   contents: write
 
@@ -11,48 +15,61 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout code
+      # 1) Checkout the full repo history so we can rebase & push
+      - name: Checkout repository
         uses: actions/checkout@v3
         with:
           persist-credentials: true
           fetch-depth: 0
 
-      - name: Download Excel ZIP from private Release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          curl -H "Authorization: token $GITHUB_TOKEN" \
-               -L -o dr_estimated_summaries.zip \
-               https://github.com/<org>/<repo>/releases/download/v1.0/dr_estimated_summaries.zip
-          unzip -o dr_estimated_summaries.zip -d dr_estimated_summaries
+      # 2) Download the ZIP from your private GitHub Release
+      - name: Download Excel ZIP from Release
+        uses: dawidd6/action-download-release@v2
+        with:
+          repository: vrennie/dr_estimator_sample_selector   # <org>/<repo>
+          tag: v1.0                                         # your release tag
+          asset_name: dr_estimated_summaries.zip
+          token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Set up Python
+      # 3) Unzip the bundle into dr_estimated_summaries/
+      - name: Unzip Excel bundle
+        run: unzip -o dr_estimated_summaries.zip -d dr_estimated_summaries
+
+      # 4) Set up Python
+      - name: Set up Python 3.10
         uses: actions/setup-python@v4
         with:
-          python-version: 3.10
+          python-version: "3.10"
 
+      # 5) Install your dependencies
       - name: Install dependencies
         run: |
-          pip install --upgrade pip
+          python -m pip install --upgrade pip
           pip install pandas pyarrow openpyxl xlrd requests
 
-      - name: Build Parquet data
+      # 6) Build the Parquet data
+      - name: Generate Parquet data
         run: python build_data.py
 
+      # 7) Commit & push any updated Parquet files
       - name: Commit & push Parquet updates
         run: |
+          # Configure Git identity
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Rebase onto latest main to avoid push errors
+          # Rebase on top of latest main to avoid fast-forward errors
           git pull --rebase --autostash origin main
 
+          # Stage Parquet outputs
           git add data/variant.parquet data/summary.parquet
 
+          # If no changes, exit cleanly
           if git diff --staged --quiet; then
             echo "✅ No changes to commit"
             exit 0
           fi
 
+          # Otherwise, commit and push
           git commit -m "ci: auto-update Parquet data"
           git push origin HEAD:main
