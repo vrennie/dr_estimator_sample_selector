@@ -43,7 +43,7 @@ This tool enables researchers and clinicians to quickly identify and retrieve dr
 
 ## 🔄 Updating the Parquet Data
 
-Whenever new Excel summary files (e.g., `DREst_XXXXX.xlsx`) are added to the `dr_estimated_summaries/` folder, you can automatically regenerate and commit updated Parquet files using the GitHub Action.
+If you want to add new data from a dataset not yet included in the latest release, please publish a new release and attach a .zip file contaiing all the DR Estimator excels from the previous release **AND** all the DR Estimator excels you wish to add. Publish it and then you can automatically regenerate and commit updated Parquet files using the GitHub Action.
 
 1. **Trigger the GitHub Action**:  
    - In your repository on GitHub, navigate to **Actions → Update Parquet Data**.  
