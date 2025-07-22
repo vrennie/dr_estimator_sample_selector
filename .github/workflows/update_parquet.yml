@@ -1,12 +1,8 @@
-# .github/workflows/update_parquet.yml
-
 name: Update Parquet Data
 
-# Manual trigger
 on:
   workflow_dispatch:
 
-# Grant write access so we can push updated files
 permissions:
   contents: write
 
@@ -15,51 +11,48 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Check out repository
+      - name: Checkout code
         uses: actions/checkout@v3
         with:
-          persist-credentials: true   # so GITHUB_TOKEN can push
-          fetch-depth: 0             # fetch full history for rebasing
+          persist-credentials: true
+          fetch-depth: 0
 
-      - name: Unzip Excel bundle
+      - name: Download Excel ZIP from private Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y unzip
-          mkdir -p dr_estimated_summaries
+          curl -H "Authorization: token $GITHUB_TOKEN" \
+               -L -o dr_estimated_summaries.zip \
+               https://github.com/<org>/<repo>/releases/download/v1.0/dr_estimated_summaries.zip
           unzip -o dr_estimated_summaries.zip -d dr_estimated_summaries
 
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
-          python-version: "3.10"
+          python-version: 3.10
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install pandas pyarrow openpyxl xlrd streamlit
+          pip install --upgrade pip
+          pip install pandas pyarrow openpyxl xlrd requests
 
-      - name: Generate Parquet data
-        run: |
-          python build_data.py
+      - name: Build Parquet data
+        run: python build_data.py
 
-      - name: Commit & push updated Parquet files
+      - name: Commit & push Parquet updates
         run: |
-          # Configure Git
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Bring in any remote commits, stashing local changes if needed
+          # Rebase onto latest main to avoid push errors
           git pull --rebase --autostash origin main
 
-          # Stage Parquet outputs
           git add data/variant.parquet data/summary.parquet
 
-          # If nothing changed, exit
           if git diff --staged --quiet; then
             echo "✅ No changes to commit"
             exit 0
           fi
 
-          # Commit and push
           git commit -m "ci: auto-update Parquet data"
           git push origin HEAD:main
