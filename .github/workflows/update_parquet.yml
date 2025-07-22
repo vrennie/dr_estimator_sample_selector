@@ -2,9 +2,11 @@
 
 name: Update Parquet Data
 
+# Manual trigger
 on:
   workflow_dispatch:
 
+# Grant write access so we can push updated files
 permissions:
   contents: write
 
@@ -13,11 +15,18 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repo
+      - name: Check out repository
         uses: actions/checkout@v3
         with:
-          persist-credentials: true
-          fetch-depth: 0
+          persist-credentials: true   # so GITHUB_TOKEN can push
+          fetch-depth: 0             # fetch full history for rebasing
+
+      - name: Unzip Excel bundle
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y unzip
+          mkdir -p dr_estimated_summaries
+          unzip -o dr_estimated_summaries.zip -d dr_estimated_summaries
 
       - name: Set up Python
         uses: actions/setup-python@v4
@@ -26,22 +35,23 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install --upgrade pip
-          pip install pandas pyarrow openpyxl xlrd
+          python -m pip install --upgrade pip
+          pip install pandas pyarrow openpyxl xlrd streamlit
 
-      - name: Run data build script
-        run: python build_data.py
+      - name: Generate Parquet data
+        run: |
+          python build_data.py
 
       - name: Commit & push updated Parquet files
         run: |
-          # Configure git identity
+          # Configure Git
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Rebase onto latest main, stashing any local changes automatically
+          # Bring in any remote commits, stashing local changes if needed
           git pull --rebase --autostash origin main
 
-          # Stage the parquet files
+          # Stage Parquet outputs
           git add data/variant.parquet data/summary.parquet
 
           # If nothing changed, exit
