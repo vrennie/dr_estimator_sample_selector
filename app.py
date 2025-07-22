@@ -1,0 +1,185 @@
+# app.py
+
+import os
+import zipfile
+import streamlit as st
+import pandas as pd
+
+st.title("DR-Estimated Profiles Selector")
+
+# ─── OPTIONAL UNZIP FOR LOCAL REBUILD ───────────────────────────────────
+ZIP_FILE = "dr_estimated_summaries.zip"
+SRC_DIR = "dr_estimated_summaries"
+if os.path.exists(ZIP_FILE) and not os.path.isdir(SRC_DIR):
+    with zipfile.ZipFile(ZIP_FILE, "r") as z:
+        z.extractall(SRC_DIR)
+
+# ─── PARQUET LOADER ─────────────────────────────────────────────────────
+PARQUET_VARIANT = "data/variant.parquet"
+PARQUET_SUMMARY = "data/summary.parquet"
+
+if not os.path.exists(PARQUET_VARIANT) or not os.path.exists(PARQUET_SUMMARY):
+    st.error(
+        "❗️ Parquet data not found. Please run `build_data.py` "
+        "to generate `data/variant.parquet` and `data/summary.parquet`."
+    )
+    st.stop()
+
+@st.cache_data
+def load_data():
+    variant_df = pd.read_parquet(PARQUET_VARIANT)
+    drug_summary_df = pd.read_parquet(PARQUET_SUMMARY)
+    return variant_df, drug_summary_df
+
+variant_df, drug_summary_df = load_data()
+
+all_samples = set(drug_summary_df["Sample"])
+filtered_samples = all_samples.copy()
+
+# ─── Sidebar: Drug-Level Resistance Conclusions ───────────────────────
+with st.sidebar.expander("💊 Drug-Level Resistance Conclusions"):
+    drug_cols = [c for c in drug_summary_df.columns if c.endswith("_DrugConclusion")]
+    drug_names = [c.removesuffix("_DrugConclusion") for c in drug_cols]
+    sel_drugs = st.multiselect("Drugs", drug_names)
+
+    for drug in sel_drugs:
+        col = f"{drug}_DrugConclusion"
+        methods = sorted(variant_df.loc[variant_df["Drug"] == drug, "Method"].dropna().unique())
+        sel_methods = st.multiselect(f"{drug} — Methods", methods, key=f"{drug}_m")
+        allowed = st.multiselect(
+            f"{drug} — allowed conclusions",
+            drug_summary_df[col].dropna().unique(),
+            key=f"{drug}_c"
+        )
+        interp = st.selectbox(
+            f"{drug} — Final Interpreter",
+            ["Both", "DR Estimator", "WHO catalogue"],
+            key=f"{drug}_i"
+        )
+
+        # Filter by drug-level conclusion
+        samples = set(drug_summary_df.loc[drug_summary_df[col].isin(allowed), "Sample"])
+        if interp != "Both":
+            def get_int(c):
+                return "DR Estimator" if c in ["High probability", "Moderate probability", "Low probability"] else "WHO catalogue"
+            mask = drug_summary_df[col].apply(get_int) == interp
+            samples &= set(drug_summary_df.loc[mask, "Sample"])
+        if sel_methods:
+            m_samps = set(
+                variant_df[
+                    (variant_df["Drug"] == drug) &
+                    (variant_df["Method"].isin(sel_methods))
+                ]["Sample"]
+            )
+            samples &= m_samps
+
+        filtered_samples &= samples
+
+# ─── Sidebar: Variant-Level Resistance Conclusions ────────────────────
+with st.sidebar.expander("🧬 Variant-Level Resistance Conclusions"):
+    methods_v = sorted(variant_df["Method"].dropna().unique())
+    sel_methods_v = st.multiselect("Method", methods_v, key="vm_m")
+    sel_interp_v = st.selectbox("Variant Interpreter", ["Both", "DR Estimator", "WHO catalogue"], key="vm_i")
+    drugs_v = sorted(variant_df["Drug"].dropna().unique())
+    sel_drugs_v = st.multiselect("Drugs to filter", drugs_v, key="vm_d")
+
+    for drug in sel_drugs_v:
+        concls = variant_df.loc[variant_df["Drug"] == drug, "Conclusion_Clean"].dropna().unique().tolist()
+        allowed = st.multiselect(f"{drug} — allowed variant conclusions", concls, key=f"{drug}_vc")
+
+        df_sub = variant_df.copy()
+        samp = set(
+            df_sub[
+                (df_sub["Drug"] == drug) &
+                (df_sub["Conclusion_Clean"].isin(allowed))
+            ]["Sample"]
+        )
+        if sel_methods_v:
+            samp &= set(df_sub[df_sub["Method"].isin(sel_methods_v)]["Sample"])
+        if sel_interp_v != "Both":
+            df_int = df_sub[df_sub["Drug"] == drug][["Sample", "Comments"]].copy()
+            df_int["Interpreter"] = df_int["Comments"].apply(
+                lambda x: "DR Estimator" if pd.notna(x) and x != "" else "WHO catalogue"
+            )
+            samp &= set(df_int.loc[df_int["Interpreter"] == sel_interp_v, "Sample"])
+
+        filtered_samples &= samp
+
+# ─── Sidebar: DR-Mono Profiles ────────────────────────────────────────
+with st.sidebar.expander("🧩 DR Profile Type"):
+    st.markdown("Filter samples matching specific resistance profiles.")
+    # pivot on the numeric rank computed offline
+    rank_matrix = variant_df.pivot_table(
+        index="Sample", columns="Drug", values="Conclusion_Rank",
+        aggfunc="max", fill_value=0
+    )
+
+    if st.checkbox("RR-Mono (rifampicin High+ only, others Low/S)", key="rr"):
+        if "rifampicin" in rank_matrix.columns:
+            allowed_high = ["rifampicin", "rifabutin"]
+            rr_samps = rank_matrix[
+                (rank_matrix["rifampicin"] >= 5) &
+                (rank_matrix.drop(columns=allowed_high, errors="ignore") <= 3).all(axis=1)
+            ].index
+            filtered_samples &= set(rr_samps)
+
+    if st.checkbox("FQ-resistant (levofloxacin or moxifloxacin High+)", key="fq"):
+        fq_samps = rank_matrix[
+            (rank_matrix.get("levofloxacin", 0) >= 5) |
+            (rank_matrix.get("moxifloxacin", 0) >= 5)
+        ].index
+        filtered_samples &= set(fq_samps)
+
+    if st.checkbox("BPaL-resistant (bedaquiline, pretomanid, linezolid High+)", key="bpal"):
+        bpal_samps = rank_matrix[
+            (rank_matrix.get("bedaquiline", 0) >= 5) |
+            (rank_matrix.get("pretomanid", 0) >= 5) |
+            (rank_matrix.get("linezolid", 0) >= 5)
+        ].index
+        filtered_samples &= set(bpal_samps)
+
+# ─── Sidebar: DR Estimator Module Filter ──────────────────────────────
+with st.sidebar.expander("🧪 DR Estimator Module Filter"):
+    prefixes = sorted(variant_df["Comments"].dropna().apply(lambda x: x.split(" -", 1)[0].strip()).unique())
+    sel_pref = st.multiselect("Comment Prefix (Global)", prefixes, key="gp")
+    if sel_pref:
+        match = set()
+        for p in sel_pref:
+            match |= set(variant_df[variant_df["Comments"].str.startswith(p + " -", na=False)]["Sample"])
+        filtered_samples &= match
+
+# ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
+with st.sidebar.expander("📊 Gene + Frequency Filters"):
+    genes = sorted(variant_df["Gene"].dropna().unique())
+    n = st.number_input("Number of Gene-Frequency Filters", 0, 10, step=1)
+    for i in range(int(n)):
+        gene = st.selectbox(f"Gene {i+1}", genes, key=f"g{i}")
+        fmin, fmax = st.slider(f"Frequency for {gene} (%)", 0.0, 100.0, (20.0, 100.0), 0.5, key=f"f{i}")
+        methods_g = sorted(variant_df.loc[variant_df["Gene"] == gene, "Method"].dropna().unique())
+        sel_m_g = st.multiselect(f"Methods for {gene}", methods_g, key=f"mg{i}")
+        prefs = sorted(variant_df.loc[variant_df["Gene"] == gene, "Comments"]
+                       .dropna().apply(lambda x: x.split(" -",1)[0].strip()).unique())
+        sel_p_g = st.multiselect(f"Prefixes for {gene}", prefs, key=f"pg{i}")
+
+        df_g = variant_df[variant_df["Gene"] == gene].copy()
+        df_g = df_g[(df_g["Numeric_Frequency"] >= fmin) & (df_g["Numeric_Frequency"] <= fmax)]
+        if sel_m_g:
+            df_g = df_g[df_g["Method"].isin(sel_m_g)]
+        if sel_p_g:
+            df_g = df_g[df_g["Comments"].apply(lambda x: isinstance(x, str) and any(x.startswith(p) for p in sel_p_g))]
+        filtered_samples &= set(df_g["Sample"])
+
+# ─── Output ──────────────────────────────────────────────────────────
+final = sorted(filtered_samples)
+st.markdown("### 🧾 Matching Samples")
+st.write(final)
+
+# CSV download
+df_out = pd.DataFrame(final, columns=["Sample"])
+st.download_button(
+    "📄 Download Sample List (CSV)",
+    df_out.to_csv(index=False),
+    file_name="matching_samples.csv",
+    mime="text/csv"
+)
+
