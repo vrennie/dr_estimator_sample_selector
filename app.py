@@ -4,6 +4,7 @@ import streamlit as st
 import pandas as pd
 import requests
 import io
+import re
 
 st.title("DR-Estimated Profiles Selector")
 
@@ -166,6 +167,27 @@ with st.sidebar.expander("🧪 DR Estimator Module Filter"):
         for p in sel_pref:
             match |= set(variant_df[variant_df["Comments"].str.startswith(p + " -", na=False)]["Sample"])
         filtered_samples &= match
+
+# ─── Sidebar: Variant Text / Regex Search ─────────────────────────────
+with st.sidebar.expander("🔎 Variant Text / Regex Search"):
+    st.caption("Search in the Variant column. Use * as a wildcard (e.g., embBp*172*), or enter a full regex (e.g., embB.*172).")
+
+    patt = st.text_input("Variant contains (wildcard * or regex):", key="variant_regex_input")
+    use_wildcards = st.checkbox("Treat * as wildcard", value=True, key="variant_use_wildcards")
+    case_insensitive = st.checkbox("Case-insensitive", value=True, key="variant_case")
+
+    if patt:
+        # If using simple wildcards, translate * -> .*
+        regex = patt.replace("*", ".*") if use_wildcards else patt
+        try:
+            flags = re.IGNORECASE if case_insensitive else 0
+            mask = variant_df["Variant"].astype(str).str.contains(regex, regex=True, flags=flags, na=False)
+            samp = set(variant_df.loc[mask, "Sample"])
+            # AND with your existing filters (change to |= for OR logic)
+            filtered_samples &= samp
+            st.write(f"Matched {len(samp)} sample(s) in Variant.")
+        except re.error as e:
+            st.error(f"Invalid regex: {e}")
 
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
 with st.sidebar.expander("📊 Gene + Frequency Filters"):
