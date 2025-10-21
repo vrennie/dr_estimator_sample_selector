@@ -220,6 +220,70 @@ with st.sidebar.expander("🔎 Variant Text / Regex Search"):
         except re.error as e:
             st.error(f"Invalid regex: {e}")
 
+# ─── Sidebar: Low-Frequency Variant Elevation Filter ───────────────────────────
+with st.sidebar.expander("📉 Low-Frequency Variant Elevation Filter"):
+    enable = st.checkbox("Enable filter", value=False, key="lf_enable")
+    st.caption(
+        "Keep samples where removing low-frequency variants (<25%) would drop the "
+        "drug conclusion from Resistant / High / Very High to a lower level."
+    )
+
+    drugs_list = sorted(variant_df["Drug"].dropna().unique())
+    sel_drugs = st.multiselect("Drug(s) of interest", drugs_list, key="lf_drugs")
+
+    if enable and sel_drugs:
+        df = variant_df.copy()
+
+        # Map textual conclusions to numeric ranks
+        rank_map = {
+            "Very high probability": 5,
+            "High probability": 4,
+            "Moderate probability": 3,
+            "Low probability": 2,
+            "Very low probability": 1,
+            "S": 0,
+            "Susceptible": 0,
+            "R": 5,
+            "Unknown": -1,
+        }
+        df["Rank"] = df["Conclusion_Clean"].map(rank_map).fillna(df.get("Conclusion_Rank", 0))
+
+        freq_thresh = 25.0  # fixed low-frequency cutoff
+
+        # Only evaluate selected drugs
+        df_sel = df[df["Drug"].isin(sel_drugs)]
+
+        # Max rank with all variants
+        full_max = (
+            df_sel.groupby(["Sample", "Drug"])["Rank"].max()
+            .rename("FullMaxRank")
+            .reset_index()
+        )
+
+        # Max rank without low-frequency variants
+        df_no_low = df_sel[df_sel["Numeric_Frequency"] >= freq_thresh]
+        no_low_max = (
+            df_no_low.groupby(["Sample", "Drug"])["Rank"].max()
+            .rename("NoLowMaxRank")
+            .reset_index()
+        )
+
+        # Merge and compare
+        merged = full_max.merge(no_low_max, on=["Sample", "Drug"], how="left").fillna(0)
+
+        # Identify cases where removing low-freq variants downgrades resistance
+        merged["FullIsResistant"] = merged["FullMaxRank"] >= 4
+        merged["NoLowIsResistant"] = merged["NoLowMaxRank"] >= 4
+        merged["LowFreqDrivesResistance"] = merged["FullIsResistant"] & ~merged["NoLowIsResistant"]
+
+        # Keep only samples meeting condition
+        keep_samples = set(merged.loc[merged["LowFreqDrivesResistance"], "Sample"])
+
+        filtered_samples &= keep_samples
+
+        st.write(f"✅ {len(keep_samples)} sample(s) where low-frequency variants (<25%) "
+                 f"elevate resistance for {', '.join(sel_drugs)}.")
+
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
 with st.sidebar.expander("📊 Gene + Frequency Filters"):
     genes = sorted(variant_df["Gene"].dropna().unique())
