@@ -62,11 +62,6 @@ with st.sidebar.expander("💊 Drug-Level Resistance Conclusions"):
     drug_names = [c.removesuffix("_DrugConclusion") for c in drug_cols]
     sel_drugs = st.multiselect("Drugs", drug_names)
 
-    # 👉 Minimal addition: global frequency range filter
-    fmin, fmax = st.slider(
-        "Variant frequency range (%)", 0.0, 100.0, (0.0, 100.0), 0.5, key="freq_range"
-    )
-
     for drug in sel_drugs:
         col = f"{drug}_DrugConclusion"
         methods = sorted(variant_df.loc[variant_df["Drug"] == drug, "Method"].dropna().unique())
@@ -97,14 +92,6 @@ with st.sidebar.expander("💊 Drug-Level Resistance Conclusions"):
                 ]["Sample"]
             )
             samples &= m_samps
-
-        # 👉 Minimal addition: frequency filter
-        freq_mask = (
-            (variant_df["Drug"] == drug)
-            & (variant_df["Numeric_Frequency"] >= fmin)
-            & (variant_df["Numeric_Frequency"] <= fmax)
-        )
-        samples &= set(variant_df.loc[freq_mask, "Sample"])
 
         filtered_samples &= samples
 
