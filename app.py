@@ -273,7 +273,7 @@ with st.sidebar.expander("📉 Low-Frequency Variant Elevation Filter"):
         merged = full_max.merge(no_low_max, on=["Sample", "Drug"], how="left").fillna(0)
 
         # Identify cases where removing 3–25 % variants downgrades resistance
-        merged["FullIsResistant"] = merged["FullMaxRank"] >= 3
+        merged["FullIsResistant"] = merged["FullMaxRank"] >= 4
         merged["NoLowIsResistant"] = merged["NoLowMaxRank"] >= 4
         merged["MidFreqDrivesResistance"] = merged["FullIsResistant"] & ~merged["NoLowIsResistant"]
 
