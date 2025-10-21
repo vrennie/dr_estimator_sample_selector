@@ -210,7 +210,8 @@ with st.sidebar.expander("📉 Low-Frequency High-Impact Variant Filter"):
     enable_lfhi = st.checkbox("Enable filter", value=False, key="lfhi_enable")
     st.caption(
         "Keep samples where a drug’s most resistant variant occurs below the chosen "
-        "frequency threshold and it is the **only** low-frequency variant in the entire profile."
+        "frequency threshold, allowing other low-frequency variants as long as they "
+        "do not confer ≥ moderate resistance."
     )
 
     freq_thresh = st.slider("Frequency threshold (%)", 0.0, 100.0, 25.0, 0.5, key="lfhi_freq_thresh")
@@ -221,36 +222,38 @@ with st.sidebar.expander("📉 Low-Frequency High-Impact Variant Filter"):
         df = variant_df.copy()
 
         # optional drug restriction (only affects which drug(s) we evaluate the 'top variant' for)
-        if sel_drugs_hi:
-            df_check = df[df["Drug"].isin(sel_drugs_hi)]
-        else:
-            df_check = df
+        df_check = df[df["Drug"].isin(sel_drugs_hi)] if sel_drugs_hi else df
 
-        # For each Sample×Drug, find the top-ranked variant
+        # Identify per drug/sample the most resistant variant
         grp = df_check.groupby(["Sample", "Drug"], as_index=False)
         max_rank = grp["Conclusion_Rank"].max().rename(columns={"Conclusion_Rank": "MaxRank"})
         df_top = df_check.merge(max_rank, on=["Sample", "Drug"], how="left")
         df_top = df_top[df_top["Conclusion_Rank"] == df_top["MaxRank"]]
 
-        # Those top variants that are low-frequency
+        # Step 1: samples where top variant is below the threshold
         df_low_top = df_top[df_top["Numeric_Frequency"] < freq_thresh]
         samples_with_low_top = set(df_low_top["Sample"])
 
-        # Now count *all* low-frequency variants across full dataset (not restricted to sel_drugs_hi)
+        # Step 2: among all low-frequency variants (any drug)
         df_low_all = df[df["Numeric_Frequency"] < freq_thresh]
-        low_counts = df_low_all.groupby("Sample")["Variant"].count()
 
-        # Samples that have exactly one low-frequency variant total
-        single_low_samples = set(low_counts[low_counts == 1].index)
+        # find samples that do NOT have any other low-frequency variant with rank >= 3 (Moderate or higher)
+        safe_samples = (
+            df_low_all.groupby("Sample")["Conclusion_Rank"]
+            .max()
+            .loc[lambda s: s < 3]  # all low-frequency variants below moderate
+            .index
+        )
+        safe_samples = set(safe_samples)
 
-        # Final set: the low-frequency top variant must be the only one overall
-        keep_samples = samples_with_low_top & single_low_samples
+        # Combine: top variant is low-frequency, and other low-frequency variants aren't ≥ moderate
+        keep_samples = samples_with_low_top & safe_samples
 
         if keep_samples:
             filtered_samples &= keep_samples
             st.write(
                 f"✅ {len(keep_samples)} sample(s) retained where the most resistant variant "
-                f"is below {freq_thresh}% and is the only low-frequency variant in the profile."
+                f"is below {freq_thresh}%, and no other low-frequency variants are ≥ moderate."
             )
         else:
             st.info("No samples satisfy the high-impact low-frequency condition.")
