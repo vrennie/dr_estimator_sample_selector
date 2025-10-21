@@ -208,8 +208,8 @@ with st.sidebar.expander("🔎 Variant Text / Regex Search"):
 # ─── Sidebar: Low-Frequency Variant Threshold Filter ─────────────────────────────
 with st.sidebar.expander("📉 Low-Frequency Variant Threshold Filter"):
     st.caption(
-        "Filter profiles by the number of low-frequency variants below a threshold, "
-        "restricted to specific drugs and resistance calls."
+        "Keep only profiles with ≤N variants below a frequency threshold. "
+        "You can restrict to specific drugs and/or resistance interpretations."
     )
 
     # Frequency threshold (in %)
@@ -227,35 +227,32 @@ with st.sidebar.expander("📉 Low-Frequency Variant Threshold Filter"):
 
     # Optional filters for drugs and resistance calls
     drugs_list = sorted(variant_df["Drug"].dropna().unique())
-    sel_drugs_lf = st.multiselect("Drugs (optional)", drugs_list, key="lf_drugs")
+    sel_drugs_lf = st.multiselect("Restrict to variants for these drugs (optional)", drugs_list, key="lf_drugs")
 
     calls_list = sorted(variant_df["Conclusion_Clean"].dropna().unique())
-    sel_calls_lf = st.multiselect("Resistance call types (optional)", calls_list, key="lf_calls")
+    sel_calls_lf = st.multiselect("Restrict to these resistance call types (optional)", calls_list, key="lf_calls")
 
-    # Apply filter
-    if st.button("Apply low-frequency variant filter", key="lf_apply"):
-        df_low = variant_df.copy()
+    # Auto-apply filtering (no button)
+    df_low = variant_df.copy()
 
-        # Apply frequency threshold
-        df_low = df_low[df_low["Numeric_Frequency"] < freq_thresh]
+    # Apply frequency threshold
+    df_low = df_low[df_low["Numeric_Frequency"] < freq_thresh]
 
-        # Apply optional drug filter
-        if sel_drugs_lf:
-            df_low = df_low[df_low["Drug"].isin(sel_drugs_lf)]
+    # Apply optional drug and call filters
+    if sel_drugs_lf:
+        df_low = df_low[df_low["Drug"].isin(sel_drugs_lf)]
+    if sel_calls_lf:
+        df_low = df_low[df_low["Conclusion_Clean"].isin(sel_calls_lf)]
 
-        # Apply optional resistance call filter
-        if sel_calls_lf:
-            df_low = df_low[df_low["Conclusion_Clean"].isin(sel_calls_lf)]
+    # --- GLOBAL count of low-frequency variants per sample (across all drugs) ---
+    low_counts_global = df_low.groupby("Sample")["Variant"].count()
 
-        # Count low-frequency variants per sample
-        low_counts = df_low.groupby("Sample")["Variant"].count()
+    # Samples that have ≤ max_low_variants across the entire profile
+    keep_samples = set(low_counts_global[low_counts_global <= max_low_variants].index)
 
-        # Keep samples with counts <= max_low_variants
-        keep_samples = set(low_counts[low_counts <= max_low_variants].index)
-
-        # Filter samples
+    # If user applied any restriction, filter samples accordingly
+    if not df_low.empty:
         filtered_samples &= keep_samples
-
         st.write(f"✅ {len(keep_samples)} sample(s) retained after low-frequency variant filtering.")
 
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
