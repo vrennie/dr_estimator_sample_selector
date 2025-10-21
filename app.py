@@ -209,15 +209,17 @@ with st.sidebar.expander("🔎 Variant Text / Regex Search"):
 with st.sidebar.expander("📉 Low-Frequency High-Impact Variant Filter"):
     enable = st.checkbox("Enable filter", value=False, key="lfhi_enable")
     st.caption(
-        "Keep samples where, for the selected drug(s), a low-frequency variant (< threshold) "
-        "elevates that drug to Resistant / High / Very High, and exclude only if another drug "
-        "also depends on low-frequency variants for resistance."
+        "Keep samples where one drug's resistance depends on low-frequency variants "
+        "(< threshold), and exclude any sample where other specified drugs also depend "
+        "on low-frequency variants for their resistant classification."
     )
 
     freq_thresh = st.slider("Frequency threshold (%)", 0.0, 100.0, 25.0, 0.5)
-    sel_drugs = st.multiselect("Drug(s) of interest", sorted(variant_df["Drug"].dropna().unique()))
+    all_drugs = sorted(variant_df["Drug"].dropna().unique())
+    main_drug = st.selectbox("Primary drug of interest", all_drugs)
+    exclude_drugs = st.multiselect("Drugs that must *not* depend on low-frequency variants", all_drugs)
 
-    if enable and sel_drugs:
+    if enable and main_drug:
         df = variant_df.copy()
 
         # Map text resistance → numeric rank
@@ -228,31 +230,31 @@ with st.sidebar.expander("📉 Low-Frequency High-Impact Variant Filter"):
         }
         df["Rank"] = df["Conclusion_Clean"].map(rank_map).fillna(0)
 
-        def drug_dependency(sub_df):
-            """Return samples where a drug's resistance depends on low-frequency variants."""
-            full = sub_df.groupby(["Sample", "Drug"])["Rank"].max()
-            no_low = sub_df[sub_df["Numeric_Frequency"] >= freq_thresh] \
-                        .groupby(["Sample", "Drug"])["Rank"].max()
-            diff = (pd.DataFrame({"Full": full, "NoLow": no_low})
+        def dependent_samples(drugs):
+            """Return samples where those drugs' resistance depends on low-frequency variants."""
+            sub = df[df["Drug"].isin(drugs)]
+            full = sub.groupby(["Sample", "Drug"])["Rank"].max()
+            no_low = sub[sub["Numeric_Frequency"] >= freq_thresh].groupby(["Sample", "Drug"])["Rank"].max()
+            comp = (pd.DataFrame({"Full": full, "NoLow": no_low})
                     .fillna(0)
                     .assign(dep=lambda x: (x["Full"] >= 4) & (x["NoLow"] < 4)))
-            return set(diff.loc[diff["dep"]].index.get_level_values("Sample"))
+            return set(comp.loc[comp["dep"]].index.get_level_values("Sample"))
 
-        # Step 1: dependency for selected drug(s)
-        samples_dep_sel = drug_dependency(df[df["Drug"].isin(sel_drugs)])
+        # Samples where main drug depends on low-frequency variants
+        main_dep = dependent_samples([main_drug])
 
-        # Step 2: dependency for all *other* drugs
-        other_drugs = df[~df["Drug"].isin(sel_drugs)]
-        samples_dep_other = drug_dependency(other_drugs)
+        # Samples where excluded drugs depend on low-frequency variants
+        exclude_dep = dependent_samples(exclude_drugs) if exclude_drugs else set()
 
-        # Step 3: keep those that depend on selected drug(s) only
-        keep = samples_dep_sel - samples_dep_other
+        # Keep only main_dep and exclude overlap
+        keep = main_dep - exclude_dep
         filtered_samples &= keep
 
         st.write(
-            f"✅ {len(keep)} sample(s) kept "
-            f"(depend on {', '.join(sel_drugs)} only); "
-            f"{len(samples_dep_other)} excluded with multi-drug low-freq dependence."
+            f"✅ {len(keep)} sample(s) kept where {main_drug} resistance "
+            f"depends on low-frequency variants (<{freq_thresh}%), "
+            f"excluding {len(exclude_dep)} sample(s) with dependency in "
+            f"{', '.join(exclude_drugs) if exclude_drugs else 'no other drugs'}."
         )
                 
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
