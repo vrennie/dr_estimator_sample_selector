@@ -205,6 +205,59 @@ with st.sidebar.expander("🔎 Variant Text / Regex Search"):
         except re.error as e:
             st.error(f"Invalid regex: {e}")
 
+# ─── Sidebar: Low-Frequency Variant Threshold Filter ─────────────────────────────
+with st.sidebar.expander("📉 Low-Frequency Variant Threshold Filter"):
+    st.caption(
+        "Filter profiles by the number of low-frequency variants below a threshold, "
+        "restricted to specific drugs and resistance calls."
+    )
+
+    # Frequency threshold (in %)
+    freq_thresh = st.slider("Frequency threshold (%)", 0.0, 100.0, 25.0, 0.5, key="lf_freq_thresh")
+
+    # Maximum allowed variants below that threshold
+    max_low_variants = st.number_input(
+        "Maximum number of variants below threshold per sample",
+        min_value=0,
+        max_value=10,
+        value=1,
+        step=1,
+        key="lf_max_below"
+    )
+
+    # Optional filters for drugs and resistance calls
+    drugs_list = sorted(variant_df["Drug"].dropna().unique())
+    sel_drugs_lf = st.multiselect("Drugs (optional)", drugs_list, key="lf_drugs")
+
+    calls_list = sorted(variant_df["Conclusion_Clean"].dropna().unique())
+    sel_calls_lf = st.multiselect("Resistance call types (optional)", calls_list, key="lf_calls")
+
+    # Apply filter
+    if st.button("Apply low-frequency variant filter", key="lf_apply"):
+        df_low = variant_df.copy()
+
+        # Apply frequency threshold
+        df_low = df_low[df_low["Numeric_Frequency"] < freq_thresh]
+
+        # Apply optional drug filter
+        if sel_drugs_lf:
+            df_low = df_low[df_low["Drug"].isin(sel_drugs_lf)]
+
+        # Apply optional resistance call filter
+        if sel_calls_lf:
+            df_low = df_low[df_low["Conclusion_Clean"].isin(sel_calls_lf)]
+
+        # Count low-frequency variants per sample
+        low_counts = df_low.groupby("Sample")["Variant"].count()
+
+        # Keep samples with counts <= max_low_variants
+        keep_samples = set(low_counts[low_counts <= max_low_variants].index)
+
+        # Filter samples
+        filtered_samples &= keep_samples
+
+        st.write(f"✅ {len(keep_samples)} sample(s) retained after low-frequency variant filtering.")
+
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
 with st.sidebar.expander("📊 Gene + Frequency Filters"):
     genes = sorted(variant_df["Gene"].dropna().unique())
