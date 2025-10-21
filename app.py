@@ -209,87 +209,94 @@ with st.sidebar.expander("🔎 Variant Text / Regex Search"):
 with st.sidebar.expander("📉 Low-Frequency High-Impact Variant Filter"):
     enable_lfhi = st.checkbox("Enable filter", value=False, key="lfhi_enable")
     st.caption(
-        "Keep samples where removing all low-frequency variants (< threshold) "
-        "would lower the resistance classification for exactly one drug "
-        "(from R / High / Very High → non-resistant)."
+        "Keep samples where, for the selected drug(s), a low-frequency variant "
+        "(< threshold) elevates resistance to R / High / Very High, "
+        "and exclude any samples that have resistant low-frequency variants "
+        "in other drugs."
     )
 
     freq_thresh = st.slider("Frequency threshold (%)", 0.0, 100.0, 25.0, 0.5, key="lfhi_freq_thresh")
     drugs_list = sorted(variant_df["Drug"].dropna().unique())
-    sel_drugs_hi = st.multiselect("Restrict to these drugs (optional)", drugs_list, key="lfhi_drugs")
-    max_drugs_allowed = st.number_input(
-        "Maximum number of drugs whose resistance depends on low-frequency variants",
-        min_value=1, max_value=10, value=1, step=1, key="lfhi_max_drug_dep"
+    sel_drugs_hi = st.multiselect(
+        "Select the drug(s) of interest (required)",
+        drugs_list,
+        key="lfhi_drugs_required"
     )
 
     if enable_lfhi:
-        df = variant_df.copy()
-        if sel_drugs_hi:
-            df = df[df["Drug"].isin(sel_drugs_hi)]
-
-        # Map textual interpretations → numeric ranks
-        rank_map = {
-            "Very high probability": 5,
-            "High probability": 4,
-            "Moderate probability": 3,
-            "Low probability": 2,
-            "Very low probability": 1,
-            "S": 0,
-            "Susceptible": 0,
-            "R": 5,
-            "Unknown": -1,
-        }
-        df["Rank"] = df["Conclusion_Clean"].map(rank_map).fillna(df.get("Conclusion_Rank", 0))
-
-        # Full max rank (all variants)
-        full_max = (
-            df.groupby(["Sample", "Drug"])["Rank"]
-            .max()
-            .rename("FullMaxRank")
-            .reset_index()
-        )
-
-        # Max rank without low-freq variants
-        df_no_low = df[df["Numeric_Frequency"] >= freq_thresh]
-        no_low_max = (
-            df_no_low.groupby(["Sample", "Drug"])["Rank"]
-            .max()
-            .rename("NoLowMaxRank")
-            .reset_index()
-        )
-
-        merged = full_max.merge(no_low_max, on=["Sample", "Drug"], how="left").fillna(0)
-
-        # Resistant threshold = ≥4 (High / Very High / R)
-        merged["FullIsResistant"] = merged["FullMaxRank"] >= 4
-        merged["NoLowIsResistant"] = merged["NoLowMaxRank"] >= 4
-
-        # Drugs whose resistance depends on low-freq variants
-        merged["LowFreqDrivesResistance"] = (
-            merged["FullIsResistant"] & ~merged["NoLowIsResistant"]
-        )
-
-        # Count how many drugs per sample meet that condition
-        dep_counts = (
-            merged.groupby("Sample")["LowFreqDrivesResistance"]
-            .sum()
-            .rename("DepDrugCount")
-            .reset_index()
-        )
-
-        # Keep samples with ≤ allowed number of dependent drugs (default 1)
-        keep_samples = set(
-            dep_counts.loc[dep_counts["DepDrugCount"] <= max_drugs_allowed, "Sample"]
-        )
-
-        if keep_samples:
-            filtered_samples &= keep_samples
-            st.write(
-                f"✅ {len(keep_samples)} sample(s) retained where ≤{max_drugs_allowed} drug(s) "
-                f"have resistance driven by low-frequency variants (<{freq_thresh}%)."
-            )
+        if not sel_drugs_hi:
+            st.warning("Please select at least one drug to apply this filter.")
         else:
-            st.info("No samples meet the low-frequency high-impact condition.")
+            df = variant_df.copy()
+
+            # Rank mapping (text → numeric)
+            rank_map = {
+                "Very high probability": 5,
+                "High probability": 4,
+                "Moderate probability": 3,
+                "Low probability": 2,
+                "Very low probability": 1,
+                "S": 0,
+                "Susceptible": 0,
+                "R": 5,
+                "Unknown": -1,
+            }
+            df["Rank"] = df["Conclusion_Clean"].map(rank_map).fillna(df.get("Conclusion_Rank", 0))
+
+            # --- Step 1: find samples where selected drug(s) depend on low-frequency variant(s) ---
+            df_sel = df[df["Drug"].isin(sel_drugs_hi)]
+
+            # Full and no-low max ranks per sample/drug
+            full_max = (
+                df_sel.groupby(["Sample", "Drug"])["Rank"]
+                .max()
+                .rename("FullMaxRank")
+                .reset_index()
+            )
+            df_no_low = df_sel[df_sel["Numeric_Frequency"] >= freq_thresh]
+            no_low_max = (
+                df_no_low.groupby(["Sample", "Drug"])["Rank"]
+                .max()
+                .rename("NoLowMaxRank")
+                .reset_index()
+            )
+
+            merged_sel = full_max.merge(no_low_max, on=["Sample", "Drug"], how="left").fillna(0)
+
+            # Drug considered "resistant" if rank ≥ 4
+            merged_sel["FullIsResistant"] = merged_sel["FullMaxRank"] >= 4
+            merged_sel["NoLowIsResistant"] = merged_sel["NoLowMaxRank"] >= 4
+
+            # Identify cases where low-freq variants elevate to resistance
+            merged_sel["LowFreqDrivesResistance"] = (
+                merged_sel["FullIsResistant"] & ~merged_sel["NoLowIsResistant"]
+            )
+
+            samples_with_lowfreq_drug_dep = set(
+                merged_sel.loc[merged_sel["LowFreqDrivesResistance"], "Sample"]
+            )
+
+            # --- Step 2: exclude samples that have any low-frequency resistant variant in OTHER drugs ---
+            df_other = df[~df["Drug"].isin(sel_drugs_hi)]
+            df_lowfreq_other = df_other[df_other["Numeric_Frequency"] < freq_thresh]
+            df_lowfreq_other_res = df_lowfreq_other[df_lowfreq_other["Rank"] >= 4]
+            samples_with_other_res_low = set(df_lowfreq_other_res["Sample"])
+
+            # --- Step 3: combine ---
+            keep_samples = samples_with_lowfreq_drug_dep - samples_with_other_res_low
+
+            if keep_samples:
+                filtered_samples &= keep_samples
+                st.write(
+                    f"✅ {len(keep_samples)} sample(s) retained where low-frequency variants "
+                    f"in {', '.join(sel_drugs_hi)} drive resistance, and no other drugs "
+                    f"show resistant low-frequency variants (<{freq_thresh}%)."
+                )
+            else:
+                st.info(
+                    "No samples where low-frequency variants uniquely drive resistance "
+                    "for the selected drug(s)."
+                )
 
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
 with st.sidebar.expander("📊 Gene + Frequency Filters"):
