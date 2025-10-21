@@ -210,20 +210,24 @@ with st.sidebar.expander("📉 Low-Frequency High-Impact Variant Filter"):
     enable_lfhi = st.checkbox("Enable filter", value=False, key="lfhi_enable")
     st.caption(
         "Keep samples where removing all low-frequency variants (< threshold) "
-        "would lower a drug’s classification from a resistant level "
-        "(R, High, or Very High probability) to a non-resistant level."
+        "would lower the resistance classification for exactly one drug "
+        "(from R / High / Very High → non-resistant)."
     )
 
     freq_thresh = st.slider("Frequency threshold (%)", 0.0, 100.0, 25.0, 0.5, key="lfhi_freq_thresh")
     drugs_list = sorted(variant_df["Drug"].dropna().unique())
     sel_drugs_hi = st.multiselect("Restrict to these drugs (optional)", drugs_list, key="lfhi_drugs")
+    max_drugs_allowed = st.number_input(
+        "Maximum number of drugs whose resistance depends on low-frequency variants",
+        min_value=1, max_value=10, value=1, step=1, key="lfhi_max_drug_dep"
+    )
 
     if enable_lfhi:
         df = variant_df.copy()
         if sel_drugs_hi:
             df = df[df["Drug"].isin(sel_drugs_hi)]
 
-        # Map textual interpretations to numeric ranks (adjust to your schema)
+        # Map textual interpretations → numeric ranks
         rank_map = {
             "Very high probability": 5,
             "High probability": 4,
@@ -237,7 +241,7 @@ with st.sidebar.expander("📉 Low-Frequency High-Impact Variant Filter"):
         }
         df["Rank"] = df["Conclusion_Clean"].map(rank_map).fillna(df.get("Conclusion_Rank", 0))
 
-        # Compute full max rank (with all variants)
+        # Full max rank (all variants)
         full_max = (
             df.groupby(["Sample", "Drug"])["Rank"]
             .max()
@@ -245,7 +249,7 @@ with st.sidebar.expander("📉 Low-Frequency High-Impact Variant Filter"):
             .reset_index()
         )
 
-        # Compute max rank after removing low-frequency variants
+        # Max rank without low-freq variants
         df_no_low = df[df["Numeric_Frequency"] >= freq_thresh]
         no_low_max = (
             df_no_low.groupby(["Sample", "Drug"])["Rank"]
@@ -256,25 +260,36 @@ with st.sidebar.expander("📉 Low-Frequency High-Impact Variant Filter"):
 
         merged = full_max.merge(no_low_max, on=["Sample", "Drug"], how="left").fillna(0)
 
-        # Resistant = High or Very High (or R)
+        # Resistant threshold = ≥4 (High / Very High / R)
         merged["FullIsResistant"] = merged["FullMaxRank"] >= 4
         merged["NoLowIsResistant"] = merged["NoLowMaxRank"] >= 4
 
-        # Keep only when low-frequency variants *create* a resistant call
+        # Drugs whose resistance depends on low-freq variants
         merged["LowFreqDrivesResistance"] = (
             merged["FullIsResistant"] & ~merged["NoLowIsResistant"]
         )
 
-        dependent_samples = set(merged.loc[merged["LowFreqDrivesResistance"], "Sample"])
+        # Count how many drugs per sample meet that condition
+        dep_counts = (
+            merged.groupby("Sample")["LowFreqDrivesResistance"]
+            .sum()
+            .rename("DepDrugCount")
+            .reset_index()
+        )
 
-        if dependent_samples:
-            filtered_samples &= dependent_samples
+        # Keep samples with ≤ allowed number of dependent drugs (default 1)
+        keep_samples = set(
+            dep_counts.loc[dep_counts["DepDrugCount"] <= max_drugs_allowed, "Sample"]
+        )
+
+        if keep_samples:
+            filtered_samples &= keep_samples
             st.write(
-                f"✅ {len(dependent_samples)} sample(s) retained where resistance "
-                f"(R / High / Very High) depends on low-frequency variants (<{freq_thresh}%)."
+                f"✅ {len(keep_samples)} sample(s) retained where ≤{max_drugs_allowed} drug(s) "
+                f"have resistance driven by low-frequency variants (<{freq_thresh}%)."
             )
         else:
-            st.info("No samples where resistance depends on low-frequency variants.")
+            st.info("No samples meet the low-frequency high-impact condition.")
 
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
 with st.sidebar.expander("📊 Gene + Frequency Filters"):
