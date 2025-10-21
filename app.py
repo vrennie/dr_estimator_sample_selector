@@ -62,12 +62,8 @@ with st.sidebar.expander("💊 Drug-Level Resistance Conclusions"):
     drug_names = [c.removesuffix("_DrugConclusion") for c in drug_cols]
     sel_drugs = st.multiselect("Drugs", drug_names)
 
-    # Optional global frequency range filter for variants contributing to selected drugs
-    fmin, fmax = st.slider(
-        "Variant frequency range (%)",
-        0.0, 100.0, (0.0, 100.0), 0.5,
-        key="drug_freq_range"
-    )
+    # 👉 New frequency range slider
+    fmin, fmax = st.slider("Variant frequency range (%)", 0.0, 100.0, (0.0, 100.0), 0.5, key="freq_range")
 
     for drug in sel_drugs:
         col = f"{drug}_DrugConclusion"
@@ -84,7 +80,6 @@ with st.sidebar.expander("💊 Drug-Level Resistance Conclusions"):
             key=f"{drug}_i"
         )
 
-        # Filter by drug-level conclusion
         samples = set(drug_summary_df.loc[drug_summary_df[col].isin(allowed), "Sample"])
         if interp != "Both":
             def get_int(c):
@@ -100,16 +95,12 @@ with st.sidebar.expander("💊 Drug-Level Resistance Conclusions"):
             )
             samples &= m_samps
 
-        # Apply frequency range filter
-        freq_mask = (
-            (variant_df["Drug"] == drug)
-            & (variant_df["Numeric_Frequency"] >= fmin)
-            & (variant_df["Numeric_Frequency"] <= fmax)
-        )
-        freq_samples = set(variant_df.loc[freq_mask, "Sample"])
-        samples &= freq_samples
+        # 👉 New frequency filter
+        freq_mask = (variant_df["Drug"] == drug) & \
+                    (variant_df["Numeric_Frequency"] >= fmin) & \
+                    (variant_df["Numeric_Frequency"] <= fmax)
+        samples &= set(variant_df.loc[freq_mask, "Sample"])
 
-        # Apply to global filter
         filtered_samples &= samples
 
 # ─── Sidebar: Variant-Level Resistance Conclusions ────────────────────
