@@ -205,13 +205,12 @@ with st.sidebar.expander("🔎 Variant Text / Regex Search"):
         except re.error as e:
             st.error(f"Invalid regex: {e}")
 
-# ─── Sidebar: Low-Frequency High-Impact Variant Filter (OFF by default) ────────
+# ─── Sidebar: Low-Frequency High-Impact Variant Filter ──────────────────────────
 with st.sidebar.expander("📉 Low-Frequency High-Impact Variant Filter"):
     enable_lfhi = st.checkbox("Enable filter", value=False, key="lfhi_enable")
     st.caption(
-        "When enabled: keep samples where, for a given drug, the highest-ranked "
-        "variant is below the chosen frequency, and it is the sole variant at that top rank "
-        "(i.e., removing it would downgrade the drug’s conclusion)."
+        "Keep samples where a drug’s most resistant variant occurs below the chosen "
+        "frequency, and it is the only low-frequency variant across the entire profile."
     )
 
     freq_thresh = st.slider("Frequency threshold (%)", 0.0, 100.0, 25.0, 0.5, key="lfhi_freq_thresh")
@@ -219,7 +218,6 @@ with st.sidebar.expander("📉 Low-Frequency High-Impact Variant Filter"):
     drugs_list = sorted(variant_df["Drug"].dropna().unique())
     sel_drugs_hi = st.multiselect("Restrict to these drugs (optional)", drugs_list, key="lfhi_drugs")
 
-    # Pull options from data; no defaults that might not exist
     calls_list = sorted(variant_df["Conclusion_Clean"].dropna().unique())
     sel_calls_hi = st.multiselect(
         "Restrict to these resistance call types (optional)",
@@ -230,58 +228,39 @@ with st.sidebar.expander("📉 Low-Frequency High-Impact Variant Filter"):
     if enable_lfhi:
         df = variant_df.copy()
 
-        # Optional narrowing first (only affects which variants are *eligible* to be counted)
         if sel_drugs_hi:
             df = df[df["Drug"].isin(sel_drugs_hi)]
         if sel_calls_hi:
             df = df[df["Conclusion_Clean"].isin(sel_calls_hi)]
 
-        # Safety: ensure needed columns exist
-        needed_cols = {"Sample", "Drug", "Variant", "Numeric_Frequency", "Conclusion_Rank"}
-        missing = [c for c in needed_cols if c not in df.columns]
-        if missing:
-            st.error(f"Missing required column(s): {', '.join(missing)}")
-        elif df.empty:
-            st.info("No variants match the current restrictions.")
+        # For each Sample×Drug, identify the top-ranked variant
+        grp = df.groupby(["Sample", "Drug"], as_index=False)
+        max_rank = grp["Conclusion_Rank"].max().rename(columns={"Conclusion_Rank": "MaxRank"})
+        df_merged = df.merge(max_rank, on=["Sample", "Drug"], how="left")
+        df_merged["IsTop"] = df_merged["Conclusion_Rank"] == df_merged["MaxRank"]
+
+        # Keep top variants below frequency threshold
+        df_low_top = df_merged[df_merged["IsTop"] & (df_merged["Numeric_Frequency"] < freq_thresh)]
+
+        # (b) Only keep samples with no other low-frequency variants anywhere else
+        # Count *all* variants below threshold across profile
+        df_low_all = df[df["Numeric_Frequency"] < freq_thresh]
+        low_counts = df_low_all.groupby("Sample")["Variant"].count()
+
+        # Keep only those samples where there is exactly one low-frequency variant total
+        single_low_samples = set(low_counts[low_counts == 1].index)
+
+        # Combine: top variant is low-frequency AND it’s the only low-frequency one
+        keep_samples = set(df_low_top["Sample"]) & single_low_samples
+
+        if keep_samples:
+            filtered_samples &= keep_samples
+            st.write(
+                f"✅ {len(keep_samples)} sample(s) retained where the most resistant variant "
+                f"is below {freq_thresh}% and is the only low-frequency variant."
+            )
         else:
-            # For each Sample×Drug, find the top rank and whether it is unique
-            grp = df.groupby(["Sample", "Drug"], as_index=False)
-
-            # Max rank per group
-            max_rank = grp["Conclusion_Rank"].max().rename(columns={"Conclusion_Rank": "MaxRank"})
-            # Count how many variants achieve that MaxRank in each group
-            df_merged = df.merge(max_rank, on=["Sample", "Drug"], how="left")
-            df_merged["IsTop"] = df_merged["Conclusion_Rank"] == df_merged["MaxRank"]
-
-            top_counts = (
-                df_merged[df_merged["IsTop"]]
-                .groupby(["Sample", "Drug"])["Variant"]
-                .count()
-                .rename("TopCount")
-                .reset_index()
-            )
-
-            # Keep only groups where the top is unique
-            df_top_unique = (
-                df_merged[df_merged["IsTop"]]
-                .merge(top_counts, on=["Sample", "Drug"], how="left")
-            )
-            df_top_unique = df_top_unique[df_top_unique["TopCount"] == 1]
-
-            # Now require that the sole top variant is below the frequency threshold
-            df_low_top = df_top_unique[df_top_unique["Numeric_Frequency"] < freq_thresh]
-
-            # Samples that have at least one (Sample×Drug) satisfying this
-            keep_samples = set(df_low_top["Sample"])
-
-            if keep_samples:
-                filtered_samples &= keep_samples
-                st.write(
-                    f"✅ {len(keep_samples)} sample(s) retained where the sole most-resistant "
-                    f"variant for at least one selected drug is below {freq_thresh}%."
-                )
-            else:
-                st.info("No samples satisfy the low-frequency, high-impact condition.")
+            st.info("No samples satisfy the high-impact low-frequency condition.")
 
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
 with st.sidebar.expander("📊 Gene + Frequency Filters"):
