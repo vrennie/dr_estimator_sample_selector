@@ -205,58 +205,59 @@ with st.sidebar.expander("🔎 Variant Text / Regex Search"):
         except re.error as e:
             st.error(f"Invalid regex: {e}")
 
-# ─── Sidebar: Low-Frequency High-Impact Variant Filter ──────────────────────────
-with st.sidebar.expander("📉 Low-Frequency High-Impact Variant Filter"):
-    enable = st.checkbox("Enable filter", value=False, key="lfhi_enable")
+# ─── Sidebar: Low-Frequency Variant Threshold Filter ─────────────────────────────
+with st.sidebar.expander("📉 Low-Frequency Variant Threshold Filter"):
     st.caption(
-        "Keep samples where one drug's resistance depends on low-frequency variants "
-        "(< threshold), and exclude any sample where other specified drugs also depend "
-        "on low-frequency variants for their resistant classification."
+        "Filter profiles by the number of low-frequency variants below a threshold, "
+        "restricted to specific drugs and resistance calls."
     )
 
-    freq_thresh = st.slider("Frequency threshold (%)", 0.0, 100.0, 25.0, 0.5)
-    all_drugs = sorted(variant_df["Drug"].dropna().unique())
-    main_drug = st.selectbox("Primary drug of interest", all_drugs)
-    exclude_drugs = st.multiselect("Drugs that must *not* depend on low-frequency variants", all_drugs)
+    # Frequency threshold (in %)
+    freq_thresh = st.slider("Frequency threshold (%)", 0.0, 100.0, 25.0, 0.5, key="lf_freq_thresh")
 
-    if enable and main_drug:
-        df = variant_df.copy()
+    # Maximum allowed variants below that threshold
+    max_low_variants = st.number_input(
+        "Maximum number of variants below threshold per sample",
+        min_value=0,
+        max_value=10,
+        value=1,
+        step=1,
+        key="lf_max_below"
+    )
 
-        # Map text resistance → numeric rank
-        rank_map = {
-            "Very high probability": 5, "High probability": 4,
-            "Moderate probability": 3, "Low probability": 2,
-            "Very low probability": 1, "S": 0, "Susceptible": 0, "R": 5
-        }
-        df["Rank"] = df["Conclusion_Clean"].map(rank_map).fillna(0)
+    # Optional filters for drugs and resistance calls
+    drugs_list = sorted(variant_df["Drug"].dropna().unique())
+    sel_drugs_lf = st.multiselect("Drugs (optional)", drugs_list, key="lf_drugs")
 
-        def dependent_samples(drugs):
-            """Return samples where those drugs' resistance depends on low-frequency variants."""
-            sub = df[df["Drug"].isin(drugs)]
-            full = sub.groupby(["Sample", "Drug"])["Rank"].max()
-            no_low = sub[sub["Numeric_Frequency"] >= freq_thresh].groupby(["Sample", "Drug"])["Rank"].max()
-            comp = (pd.DataFrame({"Full": full, "NoLow": no_low})
-                    .fillna(0)
-                    .assign(dep=lambda x: (x["Full"] >= 4) & (x["NoLow"] < 4)))
-            return set(comp.loc[comp["dep"]].index.get_level_values("Sample"))
+    calls_list = sorted(variant_df["Conclusion_Clean"].dropna().unique())
+    sel_calls_lf = st.multiselect("Resistance call types (optional)", calls_list, key="lf_calls")
 
-        # Samples where main drug depends on low-frequency variants
-        main_dep = dependent_samples([main_drug])
+    # Apply filter
+    if st.button("Apply low-frequency variant filter", key="lf_apply"):
+        df_low = variant_df.copy()
 
-        # Samples where excluded drugs depend on low-frequency variants
-        exclude_dep = dependent_samples(exclude_drugs) if exclude_drugs else set()
+        # Apply frequency threshold
+        df_low = df_low[df_low["Numeric_Frequency"] < freq_thresh]
 
-        # Keep only main_dep and exclude overlap
-        keep = main_dep - exclude_dep
-        filtered_samples &= keep
+        # Apply optional drug filter
+        if sel_drugs_lf:
+            df_low = df_low[df_low["Drug"].isin(sel_drugs_lf)]
 
-        st.write(
-            f"✅ {len(keep)} sample(s) kept where {main_drug} resistance "
-            f"depends on low-frequency variants (<{freq_thresh}%), "
-            f"excluding {len(exclude_dep)} sample(s) with dependency in "
-            f"{', '.join(exclude_drugs) if exclude_drugs else 'no other drugs'}."
-        )
-                
+        # Apply optional resistance call filter
+        if sel_calls_lf:
+            df_low = df_low[df_low["Conclusion_Clean"].isin(sel_calls_lf)]
+
+        # Count low-frequency variants per sample
+        low_counts = df_low.groupby("Sample")["Variant"].count()
+
+        # Keep samples with counts <= max_low_variants
+        keep_samples = set(low_counts[low_counts <= max_low_variants].index)
+
+        # Filter samples
+        filtered_samples &= keep_samples
+
+        st.write(f"✅ {len(keep_samples)} sample(s) retained after low-frequency variant filtering.")
+
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
 with st.sidebar.expander("📊 Gene + Frequency Filters"):
     genes = sorted(variant_df["Gene"].dropna().unique())
@@ -291,4 +292,3 @@ st.download_button(
     file_name="matching_samples.csv",
     mime="text/csv"
 )
-
