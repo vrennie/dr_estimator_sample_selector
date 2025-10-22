@@ -294,6 +294,39 @@ with st.sidebar.expander("📉 Low-Frequency Variant Elevation Filter"):
         st.write(f"✅ {len(keep_samples)} sample(s) where 3–25 % variants elevate "
                  f"resistance for {', '.join(sel_drugs)}.")
 
+
+# ─── Sidebar: Maximum Number of Variants per Gene ──────────────────────────────
+with st.sidebar.expander("🧬 Maximum Variants per Gene"):
+    st.caption(
+        "Keep only samples that have no more than the specified number of variants "
+        "for the selected gene(s)."
+    )
+
+    genes = sorted(variant_df["Gene"].dropna().unique())
+    sel_genes = st.multiselect("Select gene(s)", genes, key="maxvar_genes")
+    max_vars = st.number_input(
+        "Maximum number of variants per gene", min_value=1, max_value=20, value=1, step=1, key="maxvar_limit"
+    )
+
+    if sel_genes:
+        df_sub = variant_df[variant_df["Gene"].isin(sel_genes)].copy()
+        # Count variants per sample per gene
+        gene_counts = (
+            df_sub.groupby(["Sample", "Gene"])["Variant"]
+            .count()
+            .reset_index(name="VariantCount")
+        )
+        # Keep samples where all selected genes have ≤ limit
+        good_samples = (
+            gene_counts.groupby("Sample")["VariantCount"]
+            .max()
+            .loc[lambda x: x <= max_vars]
+            .index
+        )
+        filtered_samples &= set(good_samples)
+
+        st.write(f"✅ {len(good_samples)} sample(s) kept with ≤{max_vars} variant(s) per selected gene.")
+
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
 with st.sidebar.expander("📊 Gene + Frequency Filters"):
     genes = sorted(variant_df["Gene"].dropna().unique())
