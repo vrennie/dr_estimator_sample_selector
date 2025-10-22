@@ -394,6 +394,55 @@ with st.sidebar.expander("🧬 Maximum Unique Variants per Gene"):
             f"per selected gene in {fmin}–{fmax}% frequency range"
         )
 
+# ─── Sidebar: Filter by Gene, Drug, and DREstimator Module ─────────────────────
+with st.sidebar.expander("🧬 Filter by Gene, Drug, and Module"):
+    st.caption(
+        "Show only samples that contain at least one variant matching a specific "
+        "Gene, Drug, and DREstimator module (from the Comments column)."
+    )
+
+    # Dropdowns for gene, drug, and module
+    genes = sorted(variant_df["Gene"].dropna().unique())
+    sel_gene = st.selectbox("Select Gene", genes, key="gdm_gene")
+
+    drugs = sorted(variant_df["Drug"].dropna().unique())
+    sel_drug = st.selectbox("Select Drug", drugs, key="gdm_drug")
+
+    # Get available modules from Comments
+    modules = sorted(
+        variant_df["Comments"]
+        .dropna()
+        .apply(lambda x: x.split(" -", 1)[0].strip())
+        .unique()
+    )
+    sel_modules = st.multiselect("Select Module(s)", modules, key="gdm_modules")
+
+    if sel_gene and sel_drug and sel_modules:
+        # Robust module matching (case- and space-insensitive)
+        mask = variant_df.apply(
+            lambda r: (
+                r["Gene"] == sel_gene
+                and r["Drug"] == sel_drug
+                and isinstance(r["Comments"], str)
+                and any(
+                    r["Comments"]
+                    .strip()
+                    .lower()
+                    .replace("\u00a0", " ")
+                    .startswith(m.strip().lower() + " -")
+                    for m in sel_modules
+                )
+            ),
+            axis=1,
+        )
+
+        matched_samples = set(variant_df.loc[mask, "Sample"])
+        filtered_samples &= matched_samples
+
+        st.write(
+            f"✅ {len(matched_samples)} sample(s) found with {sel_gene}–{sel_drug} variant(s) "
+            f"interpreted by {', '.join(sel_modules)}."
+        )
         
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
 with st.sidebar.expander("📊 Gene + Frequency Filters"):
