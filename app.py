@@ -299,7 +299,7 @@ with st.sidebar.expander("📉 Low-Frequency Variant Elevation Filter"):
 with st.sidebar.expander("🧬 Maximum Unique Variants per Gene"):
     st.caption(
         "Keep samples that have no more than the specified number of unique variants "
-        "per selected gene, optionally within a frequency range."
+        "per selected gene, optionally within a frequency range or a DREstimator module."
     )
 
     genes = sorted(variant_df["Gene"].dropna().unique())
@@ -309,25 +309,42 @@ with st.sidebar.expander("🧬 Maximum Unique Variants per Gene"):
         min_value=1, max_value=20, value=1, step=1, key="maxvar_limit"
     )
 
-    # Optional frequency range
+    # Frequency range filter
     fmin, fmax = st.slider(
         "Variant frequency range (%)",
         0.0, 100.0, (0.0, 100.0), 0.5,
         key="maxvar_freq_range"
     )
 
+    # 👉 Added: DREstimator module filter
+    modules = sorted(
+        variant_df["Comments"]
+        .dropna()
+        .apply(lambda x: x.split(" -", 1)[0].strip())
+        .unique()
+    )
+    sel_modules = st.multiselect("Restrict to DREstimator module(s)", modules, key="maxvar_modules")
+
     if sel_genes:
-        # Filter by gene(s) and frequency range
+        # Filter by gene, frequency, and optional module
         df_sub = variant_df[
             (variant_df["Gene"].isin(sel_genes))
             & (variant_df["Numeric_Frequency"] >= fmin)
             & (variant_df["Numeric_Frequency"] <= fmax)
         ].copy()
 
-        # Count unique variants per sample per gene (avoid duplicates across drugs)
+        if sel_modules:
+            df_sub = df_sub[
+                df_sub["Comments"].apply(
+                    lambda x: isinstance(x, str)
+                    and any(x.startswith(m + " -") for m in sel_modules)
+                )
+            ]
+
+        # Count unique variants per sample per gene
         gene_variant_counts = (
             df_sub.groupby(["Sample", "Gene"])["Variant"]
-            .nunique()  # counts distinct variants only
+            .nunique()
             .reset_index(name="UniqueVariantCount")
         )
 
@@ -343,8 +360,10 @@ with st.sidebar.expander("🧬 Maximum Unique Variants per Gene"):
 
         st.write(
             f"✅ {len(good_samples)} sample(s) kept with ≤{max_vars} unique variant(s) "
-            f"per selected gene in {fmin}–{fmax}% frequency range."
+            f"per selected gene in {fmin}–{fmax}% frequency range"
+            + (f" and module(s): {', '.join(sel_modules)}." if sel_modules else ".")
         )
+
         
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
 with st.sidebar.expander("📊 Gene + Frequency Filters"):
