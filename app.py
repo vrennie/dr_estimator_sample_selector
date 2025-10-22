@@ -392,6 +392,7 @@ with st.sidebar.expander("🧬 Maximum Unique Variants per Gene"):
         st.write(
             f"✅ {len(good_samples)} sample(s) kept with ≤{max_vars} unique variant(s) "
             f"per selected gene in {fmin}–{fmax}% frequency range"
+        )
 
         
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
