@@ -299,39 +299,36 @@ with st.sidebar.expander("📉 Low-Frequency Variant Elevation Filter"):
 with st.sidebar.expander("🧬 Maximum Unique Variants per Gene"):
     st.caption(
         "Keep samples with ≤ specified number of unique variants per selected gene, "
-        "optionally filtered by frequency, module, drug, and interpreter source."
+        "optionally filtered by frequency, drug, and requiring that the selected "
+        "gene/drug combination is interpreted by specific DREstimator module(s)."
     )
 
-    # Gene and drug filters
     genes = sorted(variant_df["Gene"].dropna().unique())
     sel_genes = st.multiselect("Select gene(s)", genes, key="maxvar_genes")
 
     drugs = sorted(variant_df["Drug"].dropna().unique())
     sel_drugs = st.multiselect("Select drug(s)", drugs, key="maxvar_drugs")
 
-    # Limit on variants
     max_vars = st.number_input(
         "Maximum number of unique variants per gene",
         min_value=1, max_value=20, value=1, step=1, key="maxvar_limit"
     )
 
-    # Frequency filter
     fmin, fmax = st.slider(
         "Variant frequency range (%)",
         0.0, 100.0, (0.0, 100.0), 0.5,
         key="maxvar_freq_range"
     )
 
-    # Module filter
+    # Module restriction (applied only to selected gene × drug variants)
     modules = sorted(
         variant_df["Comments"]
         .dropna()
         .apply(lambda x: x.split(" -", 1)[0].strip())
         .unique()
     )
-    sel_modules = st.multiselect("Restrict to DREstimator module(s)", modules, key="maxvar_modules")
+    sel_modules = st.multiselect("Require interpretation by module(s)", modules, key="maxvar_modules")
 
-    # Interpreter selector
     interp_source = st.selectbox(
         "Include variants interpreted by:",
         ["Both", "DR Estimator", "WHO catalogue"],
@@ -346,28 +343,35 @@ with st.sidebar.expander("🧬 Maximum Unique Variants per Gene"):
             & (variant_df["Numeric_Frequency"] <= fmax)
         ].copy()
 
-        # Apply module restriction (robust to spacing/case/hidden chars)
-        if sel_modules:
-            df_sub = df_sub[
-                df_sub["Comments"].apply(
-                    lambda x: isinstance(x, str)
-                    and any(
-                        x.strip().lower().replace("\u00a0", " ").startswith(m.strip().lower() + " -")
-                        for m in sel_modules
-                    )
-                )
-            ]
-
-        # Apply drug restriction
+        # Restrict to selected drugs
         if sel_drugs:
             df_sub = df_sub[df_sub["Drug"].isin(sel_drugs)]
 
-        # Interpreter filter (DR Estimator vs WHO catalogue)
+        # Interpreter filter (DR Estimator vs WHO)
         if interp_source != "Both":
             df_sub["Interpreter"] = df_sub["Comments"].apply(
                 lambda x: "DR Estimator" if isinstance(x, str) and x.strip() != "" else "WHO catalogue"
             )
             df_sub = df_sub[df_sub["Interpreter"] == interp_source]
+
+        # ✅ Apply module restriction only to rows matching both gene and drug
+        if sel_modules:
+            df_sub = df_sub[
+                df_sub.apply(
+                    lambda r: any(
+                        isinstance(r["Comments"], str)
+                        and r["Gene"] in sel_genes
+                        and r["Drug"] in sel_drugs
+                        and r["Comments"]
+                        .strip()
+                        .lower()
+                        .replace("\u00a0", " ")
+                        .startswith(m.strip().lower() + " -")
+                        for m in sel_modules
+                    ),
+                    axis=1,
+                )
+            ]
 
         # Count unique variants per sample per gene
         gene_variant_counts = (
@@ -376,7 +380,6 @@ with st.sidebar.expander("🧬 Maximum Unique Variants per Gene"):
             .reset_index(name="UniqueVariantCount")
         )
 
-        # Keep samples where all selected genes have ≤ limit
         good_samples = (
             gene_variant_counts.groupby("Sample")["UniqueVariantCount"]
             .max()
@@ -386,15 +389,10 @@ with st.sidebar.expander("🧬 Maximum Unique Variants per Gene"):
 
         filtered_samples &= set(good_samples)
 
-        # User feedback
         st.write(
             f"✅ {len(good_samples)} sample(s) kept with ≤{max_vars} unique variant(s) "
             f"per selected gene in {fmin}–{fmax}% frequency range"
-            + (f", module(s): {', '.join(sel_modules)}" if sel_modules else "")
-            + (f", drug(s): {', '.join(sel_drugs)}" if sel_drugs else "")
-            + ("" if interp_source == 'Both' else f", interpreted by: {interp_source}")
-            + "."
-        )
+
         
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
 with st.sidebar.expander("📊 Gene + Frequency Filters"):
