@@ -185,38 +185,47 @@ with st.sidebar.expander("🧪 DR Estimator Module Filter"):
 
 # ─── Sidebar: Variant Text / Regex Search ─────────────────────────────
 with st.sidebar.expander("🔎 Variant Text / Regex Search"):
-    st.caption("Search in the Variant column. Use * as a wildcard (e.g., embBp*60*), or a full regex (e.g., embB.*p\\.[A-Za-z]{3}60[A-Za-z]{3}).")
+    st.caption(
+        "Search in the Variant column. Use * as a wildcard (e.g., embBp*60*), "
+        "or a full regex (e.g., embB.*p\\.[A-Za-z]{3}60[A-Za-z]{3}). "
+        "You can also filter by variant frequency."
+    )
 
     patt = st.text_input("Variant contains (wildcard * or regex):", key="variant_regex_input")
     use_wildcards = st.checkbox("Treat * as wildcard", value=True, key="variant_use_wildcards")
     case_insensitive = st.checkbox("Case-insensitive", value=True, key="variant_case")
     exact_pos_numbers = st.checkbox("Match numbers as exact positions", value=True, key="variant_exact_positions")
 
+    # 👉 Added: frequency filter
+    fmin, fmax = st.slider(
+        "Variant frequency range (%)",
+        0.0, 100.0, (0.0, 100.0), 0.5,
+        key="variant_freq_range"
+    )
+
     def _enforce_number_boundaries(expr: str) -> str:
-        """
-        Wrap every digit-run with (?<!\\d) and (?!\\d) so numbers match whole positions only.
-        Example: '60' -> '(?<!\\d)60(?!\\d)' so it won't match '1602'.
-        """
+        """Wrap every digit-run with (?<!\\d) and (?!\\d) so numbers match whole positions only."""
         def _wrap(m: re.Match) -> str:
             num = m.group(0)
             return rf"(?<!\d){num}(?!\d)"
         return re.sub(r"\d+", _wrap, expr)
 
     if patt:
-        # Translate simple wildcards into regex if requested
         regex = patt.replace("*", ".*") if use_wildcards else patt
-
-        # If user wants exact position numbers, protect every digit-run
         if exact_pos_numbers:
             regex = _enforce_number_boundaries(regex)
 
         try:
             flags = re.IGNORECASE if case_insensitive else 0
-            mask = variant_df["Variant"].astype(str).str.contains(regex, regex=True, flags=flags, na=False)
+            # 👉 Updated: apply regex + frequency range together
+            mask = (
+                variant_df["Variant"].astype(str).str.contains(regex, regex=True, flags=flags, na=False)
+                & (variant_df["Numeric_Frequency"] >= fmin)
+                & (variant_df["Numeric_Frequency"] <= fmax)
+            )
             samp = set(variant_df.loc[mask, "Sample"])
-            # AND with your existing filters (switch to |= for OR logic)
             filtered_samples &= samp
-            st.write(f"Matched {len(samp)} sample(s) in Variant.")
+            st.write(f"Matched {len(samp)} sample(s) with variants matching regex and {fmin}–{fmax}% frequency.")
         except re.error as e:
             st.error(f"Invalid regex: {e}")
 
