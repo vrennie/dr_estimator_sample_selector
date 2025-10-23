@@ -297,11 +297,13 @@ with st.sidebar.expander("📉 Low-Frequency Variant Elevation Filter"):
 
 # ─── Sidebar: Maximum Unique Variants per Gene ────────────────────────────────
 with st.sidebar.expander("🧬 Maximum Unique Variants per Gene"):
-    st.caption(
-        "Keep samples with ≤ specified number of unique variants per selected gene, "
-        "optionally filtered by frequency, drug, and requiring that the selected "
-        "gene/drug combination is interpreted by specific DREstimator module(s)."
-    )
+    enable_maxvar = st.checkbox("Enable this filter", value=False, key="enable_maxvar_filter")
+
+    if enable_maxvar:
+        st.caption(
+            "Keep samples with ≤ specified number of unique variants per selected gene, "
+            "optionally filtered by frequency, module, drug, and interpreter source."
+        )
 
     genes = sorted(variant_df["Gene"].dropna().unique())
     sel_genes = st.multiselect("Select gene(s)", genes, key="maxvar_genes")
@@ -397,48 +399,51 @@ with st.sidebar.expander("🧬 Maximum Unique Variants per Gene"):
 import re, unicodedata
 
 # ─── Sidebar: Test Filter for Gene + Drug + Module ─────────────────────────────
-with st.sidebar.expander("🧬 Test: Gene + Drug + Module (debug)"):
-    st.caption("Show samples where a selected Gene–Drug combination is interpreted by a chosen Module.")
+import re, unicodedata
 
-    genes = sorted(variant_df["Gene"].dropna().unique())
-    sel_gene = st.selectbox("Select Gene", genes, key="gdm_gene")
+with st.sidebar.expander("🧬 Test: Gene + Drug + Module)"):
+    enable_test = st.checkbox("Enable this filter", value=False, key="enable_gdm_filter")
 
-    drugs = sorted(variant_df["Drug"].dropna().unique())
-    sel_drug = st.selectbox("Select Drug", drugs, key="gdm_drug")
+    if enable_test:
+        st.caption("Show samples where a selected Gene–Drug combination is interpreted by a chosen Module.")
 
-    modules = sorted(
-        variant_df["Comments"]
-        .dropna()
-        .apply(lambda x: str(x).split(" -", 1)[0].strip())
-        .unique()
-    )
-    sel_module = st.selectbox("Select Module", modules, key="gdm_module")
+        genes = sorted(variant_df["Gene"].dropna().unique())
+        sel_gene = st.selectbox("Select Gene", genes, key="gdm_gene")
 
-    if sel_gene and sel_drug and sel_module:
-        def norm(text: str) -> str:
-            if not isinstance(text, str):
-                return ""
-            text = unicodedata.normalize("NFKC", text).replace("\u00a0", " ")
-            return text.lower().strip()
+        drugs = sorted(variant_df["Drug"].dropna().unique())
+        sel_drug = st.selectbox("Select Drug", drugs, key="gdm_drug")
 
-        # Normalised "module <n>" pattern
-        m_norm = norm(sel_module)
-        module_re = re.compile(rf"^{re.escape(m_norm)}\b")
+        modules = sorted(
+            variant_df["Comments"]
+            .dropna()
+            .apply(lambda x: str(x).split(" -", 1)[0].strip())
+            .unique()
+        )
+        sel_module = st.selectbox("Select Module", modules, key="gdm_module")
 
-        df_sub = variant_df[
-            (variant_df["Gene"] == sel_gene)
-            & (variant_df["Drug"] == sel_drug)
-            & (variant_df["Comments"].apply(
-                lambda c: isinstance(c, str) and module_re.match(norm(c))
-            ))
-        ]
+        if sel_gene and sel_drug and sel_module:
+            def norm(text: str) -> str:
+                if not isinstance(text, str):
+                    return ""
+                text = unicodedata.normalize("NFKC", text).replace("\u00a0", " ")
+                return text.lower().strip()
 
-        matched_samples = set(df_sub["Sample"])
-        filtered_samples &= matched_samples
+            m_norm = norm(sel_module)
+            module_re = re.compile(rf"^{re.escape(m_norm)}\b")
 
-        st.write(f"✅ {len(matched_samples)} sample(s) found with {sel_gene}–{sel_drug} interpreted by {sel_module}.")
-        st.dataframe(df_sub[["Sample", "Gene", "Drug", "Variant", "Comments"]].head(20))
+            df_sub = variant_df[
+                (variant_df["Gene"] == sel_gene)
+                & (variant_df["Drug"] == sel_drug)
+                & (variant_df["Comments"].apply(
+                    lambda c: isinstance(c, str) and module_re.match(norm(c))
+                ))
+            ]
 
+            matched_samples = set(df_sub["Sample"])
+            filtered_samples &= matched_samples
+
+            st.write(f"✅ {len(matched_samples)} sample(s) found with {sel_gene}–{sel_drug} interpreted by {sel_module}.")
+            st.dataframe(df_sub[["Sample", "Gene", "Drug", "Variant", "Comments"]].head(20))
         
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
 with st.sidebar.expander("📊 Gene + Frequency Filters"):
