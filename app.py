@@ -401,18 +401,23 @@ import re, unicodedata
 # ─── Sidebar: Test Filter for Gene + Drug + Module ─────────────────────────────
 import re, unicodedata
 
-with st.sidebar.expander("🧬 Test: Gene + Drug + Module)"):
+with st.sidebar.expander("🧬 Test: Gene + Drug + Module (debug)"):
     enable_test = st.checkbox("Enable this filter", value=False, key="enable_gdm_filter")
 
     if enable_test:
-        st.caption("Show samples where a selected Gene–Drug combination is interpreted by a chosen Module.")
+        st.caption(
+            "Show samples where a selected Gene–Drug combination is interpreted "
+            "by a chosen DREstimator Module (from the Comments column)."
+        )
 
+        # Gene and drug selectors
         genes = sorted(variant_df["Gene"].dropna().unique())
         sel_gene = st.selectbox("Select Gene", genes, key="gdm_gene")
 
         drugs = sorted(variant_df["Drug"].dropna().unique())
         sel_drug = st.selectbox("Select Drug", drugs, key="gdm_drug")
 
+        # Module list extracted from Comments
         modules = sorted(
             variant_df["Comments"]
             .dropna()
@@ -421,7 +426,10 @@ with st.sidebar.expander("🧬 Test: Gene + Drug + Module)"):
         )
         sel_module = st.selectbox("Select Module", modules, key="gdm_module")
 
+        show_debug = st.checkbox("Show preview table", value=True, key="gdm_debug")
+
         if sel_gene and sel_drug and sel_module:
+            # Normalize Comments for robust matching
             def norm(text: str) -> str:
                 if not isinstance(text, str):
                     return ""
@@ -431,19 +439,39 @@ with st.sidebar.expander("🧬 Test: Gene + Drug + Module)"):
             m_norm = norm(sel_module)
             module_re = re.compile(rf"^{re.escape(m_norm)}\b")
 
+            # Filter variants matching the selected gene, drug, and module
             df_sub = variant_df[
                 (variant_df["Gene"] == sel_gene)
                 & (variant_df["Drug"] == sel_drug)
-                & (variant_df["Comments"].apply(
-                    lambda c: isinstance(c, str) and module_re.match(norm(c))
-                ))
-            ]
+                & (
+                    variant_df["Comments"].apply(
+                        lambda c: isinstance(c, str) and module_re.match(norm(c))
+                    )
+                )
+            ].copy()
 
             matched_samples = set(df_sub["Sample"])
             filtered_samples &= matched_samples
 
-            st.write(f"✅ {len(matched_samples)} sample(s) found with {sel_gene}–{sel_drug} interpreted by {sel_module}.")
-            st.dataframe(df_sub[["Sample", "Gene", "Drug", "Variant", "Comments"]].head(20))
+            st.write(
+                f"✅ {len(matched_samples)} sample(s) found with "
+                f"{sel_gene}–{sel_drug} interpreted by {sel_module}."
+            )
+
+            if show_debug and not df_sub.empty:
+                st.dataframe(df_sub[["Sample", "Gene", "Drug", "Variant", "Comments"]])
+
+                # 👉 Full table download
+                csv_bytes = df_sub.to_csv(index=False).encode("utf-8")
+                st.download_button(
+                    label="📄 Download full results (CSV)",
+                    data=csv_bytes,
+                    file_name=f"{sel_gene}_{sel_drug}_{sel_module.replace(' ', '_')}_variants.csv",
+                    mime="text/csv",
+                )
+            elif show_debug:
+                st.info("No matching variants found for this combination.")
+                
         
 # ─── Sidebar: Gene + Frequency Filters ───────────────────────────────
 with st.sidebar.expander("📊 Gene + Frequency Filters"):
