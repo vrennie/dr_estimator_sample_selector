@@ -233,7 +233,7 @@ with st.sidebar.expander("🔎 Variant Text / Regex Search"):
 with st.sidebar.expander("📉 Low-Frequency Variant Elevation Filter"):
     enable = st.checkbox("Enable filter", value=False, key="lf_enable")
     st.caption(
-        "Keep samples where removing low-frequency variants (3 – 25 %) would drop the "
+        "Keep samples where removing low-frequency variants (15 – 45 %) would drop the "
         "drug conclusion from Resistant / High / Very High to a lower level."
     )
 
@@ -258,7 +258,7 @@ with st.sidebar.expander("📉 Low-Frequency Variant Elevation Filter"):
         df["Rank"] = df["Conclusion_Clean"].map(rank_map).fillna(df.get("Conclusion_Rank", 0))
 
         # Define low-frequency band
-        fmin, fmax = 3.0, 25.0
+        fmin, fmax = 15.0, 45.0
 
         # Only evaluate selected drugs
         df_sel = df[df["Drug"].isin(sel_drugs)]
