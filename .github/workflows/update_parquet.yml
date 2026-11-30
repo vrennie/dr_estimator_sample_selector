@@ -16,7 +16,7 @@ jobs:
 
     env:
       REPO: vrennie/dr_estimator_sample_selector
-      ASSET_NAME: dr_estimated_summaries.zip
+      ASSET_NAME: DREstimated_summaries_20Nov2026.zip
 
     steps:
       # 1) Checkout full history so we can rebase & push
@@ -41,7 +41,8 @@ jobs:
             https://api.github.com/repos/$REPO/releases/latest \
             | jq -r '.assets[] | select(.name=="'"$ASSET_NAME"'") | .id')
           echo "Found asset ID: $asset_id"
-          curl -L \
+          test -n "$asset_id" && test "$asset_id" != null || (echo "Release ZIP asset missing: $ASSET_NAME"; exit 1)
+          curl -fL \
             -H "Authorization: token $GITHUB_TOKEN" \
             -H "Accept: application/octet-stream" \
             https://api.github.com/repos/$REPO/releases/assets/$asset_id \
@@ -49,7 +50,7 @@ jobs:
 
       # 4) Unzip the bundle into dr_estimated_summaries/
       - name: Unzip Excel bundle
-        run: unzip -o dr_estimated_summaries.zip -d dr_estimated_summaries
+        run: unzip -t "$ASSET_NAME" | tail -n 2
 
       # 5) Set up Python
       - name: Set up Python 3.10
@@ -61,7 +62,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pandas pyarrow openpyxl xlrd requests
+          pip install pandas pyarrow lxml
 
       # 7) Build the Parquet data
       - name: Generate Parquet data
