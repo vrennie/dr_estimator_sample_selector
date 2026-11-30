@@ -1,116 +1,149 @@
 #!/usr/bin/env python3
-import pandas as pd
-import re
-import glob
+"""Rebuild Parquet tables from a nested DR Estimator Excel ZIP release.
+
+Preserves the original conclusion ranks (R=6, VH/H=5, M=4, L=3, VL=2, S=1).
+Uses worksheet XML for efficient reading of thousands of XLSX workbooks.
+"""
+import csv
+import io
 import os
+import re
 import zipfile
-import requests
+from pathlib import Path
 
-# ─── CONFIG ────────────────────────────────────────────────────────────
-ZIP_FILE = "dr_estimated_summaries.zip"
-SRC_DIR = "dr_estimated_summaries"
-OUT_DIR = "data"
-os.makedirs(OUT_DIR, exist_ok=True)
+import pandas as pd
+from lxml import etree
 
-# Try to get the Excels folder:
-if not os.path.isdir(SRC_DIR):
-    if os.path.exists(ZIP_FILE):
-        print(f"Extracting {ZIP_FILE} → {SRC_DIR}/")
-        with zipfile.ZipFile(ZIP_FILE, "r") as z:
-            z.extractall(SRC_DIR)
-    else:
-        # fallback to GitHub Release download
-        token = os.getenv("GITHUB_TOKEN")
-        if not token:
-            raise FileNotFoundError(
-                f"Neither '{SRC_DIR}' nor '{ZIP_FILE}' found, and no GITHUB_TOKEN in env!"
-            )
-        url = "https://github.com/<org>/<repo>/releases/download/v1.0/dr_estimated_summaries.zip"
-        print(f"Downloading Release asset from {url}")
-        r = requests.get(url, headers={"Authorization": f"token {token}"})
-        r.raise_for_status()
-        with open(ZIP_FILE, "wb") as f:
-            f.write(r.content)
-        with zipfile.ZipFile(ZIP_FILE, "r") as z:
-            z.extractall(SRC_DIR)
+ZIP_FILE = os.environ.get("DREST_ZIP", "DREstimated_summaries_20Nov2026.zip")
+OUT_DIR = Path("data")
+XML_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+CONCLUSIONS = ["R", "Very high probability", "High probability",
+               "Moderate probability", "Low probability",
+               "Very low probability", "S"]
+RANK = {"R": 6, "Very high probability": 5, "High probability": 5,
+        "Moderate probability": 4, "Low probability": 3,
+        "Very low probability": 2, "S": 1}
+VARIANT_COLUMNS = ["Drug", "Variant", "Resistance interpretation", "Type",
+                   "Frequency", "Method", "Literature", "Source notation",
+                   "Conclusion", "Comments", "Sample", "Gene",
+                   "Numeric_Frequency", "Conclusion_Clean", "Conclusion_Rank"]
+GENE_PATTERN = re.compile(r"^([A-Za-z0-9]+)_[a-z]")
 
-# Only these files:
-FILE_GLOB = os.path.join(SRC_DIR, "DREst_*.xls*")
 
-# ─── RANK MAP ──────────────────────────────────────────────────────────
-CONCLUSION_CATEGORIES = [
-    "R", "Very high probability", "High probability",
-    "Moderate probability", "Low probability",
-    "Very low probability", "S",
-]
-CONCLUSION_RANK = {
-    "R": 6,
-    "Very high probability": 5,
-    "High probability": 5,
-    "Moderate probability": 4,
-    "Low probability": 3,
-    "Very low probability": 2,
-    "S": 1,
-}
+def worksheet_rows(binary):
+    with zipfile.ZipFile(io.BytesIO(binary)) as workbook:
+        shared = []
+        if "xl/sharedStrings.xml" in workbook.namelist():
+            root = etree.fromstring(workbook.read("xl/sharedStrings.xml"))
+            shared = ["".join(item.itertext())
+                      for item in root.findall(XML_NS + "si")]
+        root = etree.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+        sheet = root.find(XML_NS + "sheetData")
+        if sheet is None:
+            return
+        for row in sheet.findall(XML_NS + "row"):
+            indexed = {}
+            for cell in row.findall(XML_NS + "c"):
+                ref = cell.get("r", "A")
+                letters = "".join(ch for ch in ref if ch.isalpha())
+                col = 0
+                for letter in letters:
+                    col = col * 26 + ord(letter) - ord("A") + 1
+                value_node = cell.find(XML_NS + "v")
+                if value_node is not None and value_node.text is not None:
+                    value = value_node.text
+                    if cell.get("t") == "s":
+                        value = shared[int(value)]
+                else:
+                    inline = cell.find(XML_NS + "is")
+                    value = "".join(inline.itertext()) if inline is not None else None
+                indexed[col - 1] = value
+            yield [indexed.get(i) for i in range(max(indexed, default=-1) + 1)]
 
-# ─── HELPERS ───────────────────────────────────────────────────────────
-def extract_sample_name(fp: str) -> str:
-    base = os.path.basename(fp)
-    name, _ = os.path.splitext(base)
-    return re.sub(r"^DREst_", "", name)
 
-def clean_conclusion(raw: pd.Series) -> pd.Series:
-    pattern = r"^(" + "|".join(re.escape(c) for c in CONCLUSION_CATEGORIES) + r")"
-    return raw.str.extract(pattern, expand=False)
-
-# ─── MAIN ──────────────────────────────────────────────────────────────
-def main():
-    files = sorted(glob.glob(FILE_GLOB))
-    if not files:
-        raise FileNotFoundError(f"No files matched {FILE_GLOB}")
-
-    variant_frames = []
+def build():
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
     summary_rows = []
+    variant_count = 0
+    with zipfile.ZipFile(ZIP_FILE) as source, (OUT_DIR / "variant.csv").open(
+        "w", newline="", encoding="utf-8"
+    ) as output:
+        writer = csv.DictWriter(output, fieldnames=VARIANT_COLUMNS)
+        writer.writeheader()
+        paths = sorted(name for name in source.namelist()
+                       if name.lower().endswith(".xlsx")
+                       and not name.startswith("__MACOSX/")
+                       and Path(name).name.startswith("DREst_"))
+        if not paths:
+            raise ValueError("No DREst_*.xlsx reports found in ZIP")
+        for index, path in enumerate(paths, start=1):
+            sample = Path(path).stem.removeprefix("DREst_")
+            rows = worksheet_rows(source.read(path))
+            headers = next(rows, None)
+            if headers is None:
+                raise ValueError(f"Empty workbook: {path}")
+            fields = [str(value).strip() if value is not None else ""
+                      for value in headers]
+            required = {"Drug", "Variant", "Frequency", "Conclusion"}
+            if not required.issubset(fields):
+                raise ValueError(f"Missing columns in {path}: {required - set(fields)}")
+            best = {}
+            for values in rows:
+                if not any(value is not None for value in values):
+                    continue
+                record = dict(zip(fields, values))
+                drug = record.get("Drug")
+                if not drug:
+                    continue
+                raw = record.get("Conclusion")
+                conclusion = next((name for name in CONCLUSIONS
+                                   if isinstance(raw, str) and raw.startswith(name)), None)
+                rank = RANK.get(conclusion, 0)
+                variant = record.get("Variant")
+                matched = GENE_PATTERN.match(variant) if variant else None
+                raw_frequency = record.get("Frequency")
+                frequency = None
+                if raw_frequency not in (None, ""):
+                    try:
+                        frequency = float(str(raw_frequency).replace("%", ""))
+                    except ValueError:
+                        pass
+                record.update(Sample=sample,
+                              Gene=matched.group(1) if matched else None,
+                              Numeric_Frequency=frequency,
+                              Conclusion_Clean=conclusion,
+                              Conclusion_Rank=rank)
+                writer.writerow(record)
+                variant_count += 1
+                if drug not in best or rank > best[drug][0]:
+                    best[drug] = (rank, conclusion)
+            summary_rows.append({"Sample": sample, **{
+                f"{drug}_DrugConclusion": value[1] for drug, value in best.items()
+            }})
+            if index % 1000 == 0:
+                print(f"Processed {index}/{len(paths)} workbooks", flush=True)
 
-    for fp in files:
-        df = pd.read_excel(fp, sheet_name=0)
-        sample = extract_sample_name(fp)
-
-        df["Sample"] = sample
-        df["Gene"] = df["Variant"].str.extract(r"^([A-Za-z0-9]+)_[a-z]", expand=False)
-        df["Numeric_Frequency"] = (
-            df["Frequency"].astype(str)
-               .str.replace("%", "", regex=False)
-               .astype(float)
-        )
-        df["Conclusion_Clean"] = clean_conclusion(df["Conclusion"])
-        df["Conclusion_Rank"] = (
-            df["Conclusion_Clean"]
-              .map(CONCLUSION_RANK)
-              .fillna(0)
-              .astype(int)
-        )
-
-        variant_frames.append(df)
-
-        summary = {"Sample": sample}
-        for drug, sub in df.groupby("Drug"):
-            best = sub.loc[sub["Conclusion_Rank"].idxmax()]
-            summary[f"{drug}_DrugConclusion"] = best["Conclusion_Clean"]
-        summary_rows.append(summary)
-
-    variant_df = pd.concat(variant_frames, ignore_index=True)
-    summary_df = pd.DataFrame(summary_rows).drop_duplicates()
-
-    variant_out = os.path.join(OUT_DIR, "variant.parquet")
-    summary_out = os.path.join(OUT_DIR, "summary.parquet")
-
-    print(f"Writing {len(variant_df)} variant rows → {variant_out}")
-    variant_df.to_parquet(variant_out, index=False)
-
-    print(f"Writing {len(summary_df)} summary rows → {summary_out}")
-    summary_df.to_parquet(summary_out, index=False)
+    summary_columns = ["Sample"] + sorted(
+        set().union(*(set(row) for row in summary_rows)) - {"Sample"}
+    )
+    with (OUT_DIR / "summary.csv").open("w", newline="", encoding="utf-8") as output:
+        writer = csv.DictWriter(output, fieldnames=summary_columns)
+        writer.writeheader()
+        writer.writerows(summary_rows)
+    summary = pd.read_csv(OUT_DIR / "summary.csv", dtype=str)
+    variants = pd.read_csv(OUT_DIR / "variant.csv", low_memory=False)
+    variants["Conclusion_Rank"] = pd.to_numeric(
+        variants["Conclusion_Rank"], errors="coerce").fillna(0).astype(int)
+    variants["Numeric_Frequency"] = pd.to_numeric(
+        variants["Numeric_Frequency"], errors="coerce")
+    summary.to_parquet(OUT_DIR / "summary.parquet", index=False)
+    variants.to_parquet(OUT_DIR / "variant.parquet", index=False)
+    assert len(summary) == len(paths)
+    assert len(variants) == variant_count
+    print(f"Built {len(summary)} sample profiles and {len(variants)} variants")
+    (OUT_DIR / "summary.csv").unlink()
+    (OUT_DIR / "variant.csv").unlink()
 
 
 if __name__ == "__main__":
-    main()
+    build()
