@@ -494,6 +494,109 @@ with st.sidebar.expander("📊 Gene + Frequency Filters"):
             df_g = df_g[df_g["Comments"].apply(lambda x: isinstance(x, str) and any(x.startswith(p) for p in sel_p_g))]
         filtered_samples &= set(df_g["Sample"])
 
+# ─── Sidebar: Combined Variant Search ─────────────────────────────────
+with st.sidebar.expander("🧬 Combined Variant Search"):
+    st.caption(
+        "Find samples with multiple gene/variant conditions. Each condition "
+        "can match a variant type or one or more specific variants. "
+        "All conditions must occur in the same sample."
+    )
+    enable_combo = st.checkbox("Enable combination search", key="combo_enable")
+
+    if enable_combo:
+        n_conditions = st.number_input(
+            "Number of conditions", min_value=2, max_value=8,
+            value=2, step=1, key="combo_n"
+        )
+        available_genes = sorted(
+            variant_df["Gene"].dropna().astype(str).unique(),
+            key=str.casefold
+        )
+        combination_matches = []
+        condition_details = []
+        configured = True
+
+        for i in range(int(n_conditions)):
+            st.markdown(f"**Condition {i + 1}**")
+            if not available_genes:
+                configured = False
+                st.warning("No genes are available in the variant dataset.")
+                break
+            gene_index = 0
+            gene = st.selectbox(
+                f"Gene {i + 1}", available_genes,
+                index=gene_index, key=f"combo_gene_{i}"
+            )
+            match_mode = st.radio(
+                f"Match by {i + 1}",
+                ["Variant type", "Specific variant"],
+                horizontal=True, key=f"combo_mode_{i}"
+            )
+            gene_rows = variant_df[
+                variant_df["Gene"].astype("string").str.casefold()
+                == gene.casefold()
+            ]
+            if match_mode == "Variant type":
+                options = sorted(
+                    gene_rows["Type"].dropna().astype(str).unique(),
+                    key=str.casefold
+                )
+                selected = st.multiselect(
+                    f"Type(s) in {gene}", options, key=f"combo_types_{i}"
+                )
+                matched_rows = gene_rows[
+                    gene_rows["Type"].astype("string").isin(selected)
+                ]
+            else:
+                options = sorted(
+                    gene_rows["Variant"].dropna().astype(str).unique(),
+                    key=str.casefold
+                )
+                selected = st.multiselect(
+                    f"Variant(s) in {gene}",
+                    options,
+                    format_func=lambda value, g=gene:
+                        value[len(g) + 1:]
+                        if value.casefold().startswith(g.casefold() + "_")
+                        else value,
+                    key=f"combo_variants_{i}"
+                )
+                matched_rows = gene_rows[
+                    gene_rows["Variant"].astype("string").isin(selected)
+                ]
+
+            if not selected:
+                configured = False
+            else:
+                combination_matches.append(set(matched_rows["Sample"].dropna()))
+                condition_details.append(matched_rows)
+
+        if configured and len(combination_matches) == int(n_conditions):
+            matched_samples = set.intersection(*combination_matches)
+            filtered_samples &= matched_samples
+            st.success(f"{len(matched_samples)} sample(s) meet all conditions.")
+            with st.expander("View matching variants"):
+                if matched_samples:
+                    matched_variants = pd.concat(condition_details)
+                    matched_variants = matched_variants[
+                        matched_variants["Sample"].isin(matched_samples)
+                    ].drop_duplicates()
+                    display_columns = [
+                        col for col in
+                        ["Sample", "Gene", "Variant", "Type", "Numeric_Frequency"]
+                        if col in matched_variants.columns
+                    ]
+                    st.dataframe(
+                        matched_variants[display_columns]
+                        .sort_values(["Sample", "Gene", "Variant"]),
+                        use_container_width=True
+                    )
+                else:
+                    st.info("No sample contains all requested conditions.")
+        else:
+            st.info("Select at least one type or variant for every condition to search.")
+
+
 # ─── Output ──────────────────────────────────────────────────────────
 final = sorted(filtered_samples)
 st.markdown("### 🧾 Matching Samples")

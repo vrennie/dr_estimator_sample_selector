@@ -69,3 +69,15 @@ Ensure your `requirements.txt` includes:
 streamlit>=1.18.1
 pandas>=1.5.3
 pyarrow>=10.0.1
+
+## 🧬 Combined variant search
+
+The **Combined Variant Search** sidebar filter identifies samples carrying combinations of mutations across genes.
+
+1. Enable the filter and choose 2–8 conditions.
+2. For each condition, choose a **Gene**, then either **Variant type** (from the report's `Type` column) or **Specific variant** (from the report's `Variant` column).
+3. For each condition, select one or more types or specific variants. Multiple selections within one condition mean **OR**; different conditions are combined using **AND** at the sample level.
+4. Review the matching variants in the expandable preview; use the existing final sample CSV download.
+
+For example, to find samples with a `katG` loss-of-function candidate and an `ahpC` promoter mutation, choose the relevant `katG` variant type(s) as the first condition and choose any of the known `ahpC` mutations as the second. For another example, choose `mmpR5` with a frameshift type and `rpoB` with a specific mutation. The exact type labels and variant notations come from the dataset; the interface does not infer a functional effect or change resistance conclusions.
+
